@@ -93,27 +93,50 @@
       const B = window.MeishiBridge;
       try {
         imgInfo();
-        // つながっている人の ID を集め直す。サーバーは1回に300人までしか返さないので、増えなくなるまで続きを問い合わせる
+        // つながっている人の ID を集め直す。サーバーは1回に300人までしか返さないので、いくつかの問い合わせ方で続きを取る
         if (raw.diff) {
-          try {
-            const base = JSON.parse(raw.diff.body || '{}');
-            let revision = null, lastFetched = null;
-            for (let round = 0; round < 60; round++) {
-              const b = Object.assign({}, base, { fetched_user_ids: [...raw.ids], last_fetched_at: lastFetched, revision });
-              if (round === 0) { b.fetched_user_ids = []; }
-              const r = await of(raw.diff.url, { method: 'POST', headers: raw.diff.headers, credentials: raw.diff.credentials, body: JSON.stringify(b) });
-              const j = await r.json();
-              const before = raw.ids.size;
-              (j.updated_user_ids || []).forEach(id => raw.ids.add(id));
-              B.log('ID ' + round + ': ' + (j.updated_user_ids || []).length + ' 件、合計 ' + raw.ids.size);
-              if (!(j.updated_user_ids || []).length || !j.current_revision || j.current_revision === revision || (round > 0 && raw.ids.size === before)) break;
-              revision = j.current_revision;
+          const base = (() => { try { return JSON.parse(raw.diff.body || '{}'); } catch (e) { return {}; } })();
+          B.log('diff の送り方: ' + Object.keys(base).map(k => k + '=' + (Array.isArray(base[k]) ? '[' + base[k].length + ']' : typeof base[k])).join(', '));
+          const post = async b => {
+            const r = await of(raw.diff.url, { method: 'POST', headers: raw.diff.headers, credentials: raw.diff.credentials, body: JSON.stringify(b) });
+            const j = await r.json().catch(() => ({}));
+            const got = j.updated_user_ids || [];
+            const before = raw.ids.size;
+            got.forEach(id => raw.ids.add(id));
+            return { status: r.status, got: got.length, added: raw.ids.size - before, rev: j.current_revision || null };
+          };
+          // 方法1：何も持っていない形で最初から
+          // 方法2：持っている ID を知らせて、残りを返してもらう
+          // 方法3：受け取った revision を渡して、その続きを返してもらう
+          const plans = [
+            ['最初から', () => Object.assign({}, base, { fetched_user_ids: [], last_fetched_at: null, revision: null })],
+            ['持っている ID を知らせる', () => Object.assign({}, base, { fetched_user_ids: [...raw.ids], last_fetched_at: null, revision: null })],
+          ];
+          for (const [label, make] of plans) {
+            for (let round = 0; round < 40; round++) {
+              try {
+                const x = await post(make());
+                B.log(label + ' ' + round + ': HTTP ' + x.status + '、' + x.got + ' 件（新しく ' + x.added + '）、合計 ' + raw.ids.size);
+                if (!x.added || label === '最初から') break;
+              } catch (e) { B.log(label + ': ' + e); break; }
               await sleep(300);
             }
-          } catch (e) { B.log('ID の取り直しに失敗: ' + e); }
-        }
+          }
+          try {
+            let rev = null;
+            for (let round = 0; round < 40; round++) {
+              const r0 = await post(Object.assign({}, base, { fetched_user_ids: [], last_fetched_at: null, revision: rev }));
+              B.log('revision で続き ' + round + ': HTTP ' + r0.status + '、' + r0.got + ' 件（新しく ' + r0.added + '）、合計 ' + raw.ids.size);
+              if (!r0.rev || r0.rev === rev || (round > 0 && !r0.added)) break;
+              rev = r0.rev;
+              await sleep(300);
+            }
+          } catch (e) { B.log('revision: ' + e); }
+        } else B.log('diff の問い合わせを見つけていません（一覧を開き直してください）');
         // 一覧のページを順にめくって ID を足す（上の方法で取りこぼしたとき用）
         if (raw.listUrl) {
+          const q = new URL(raw.listUrl).searchParams;
+          B.log('一覧の問い合わせ: ' + [...q.keys()].map(k => k + (k === 'ids' ? '[' + (q.get(k) || '').split(',').length + ']' : k === 'fields' ? '' : '=' + q.get(k))).join('&'));
           try {
             const per = 100;
             let prevFirst = null;
@@ -121,19 +144,19 @@
               const u = new URL(raw.listUrl);
               u.searchParams.delete('ids'); u.searchParams.set('page', page); u.searchParams.set('perPage', per);
               const r = await of(u.href, { headers: raw.headers || {}, credentials: raw.credentials });
-              if (!r.ok) break;
-              const j = await r.json();
-              if (!Array.isArray(j) || !j.length) break;
-              if (j[0] && j[0].id === prevFirst) break; // ページを変えても同じ中身が返るとき
-              prevFirst = j[0] && j[0].id;
+              const j = r.ok ? await r.json().catch(() => null) : null;
+              const n = Array.isArray(j) ? j.length : -1;
               const before = raw.ids.size;
-              j.forEach(x => x && x.id && raw.ids.add(x.id));
-              B.log('一覧 ' + page + ': ' + j.length + ' 件、合計 ' + raw.ids.size);
-              if (j.length < per && raw.ids.size === before) break;
+              if (n > 0) j.forEach(x => x && x.id && raw.ids.add(x.id));
+              B.log('一覧 ' + page + ': HTTP ' + r.status + '、' + n + ' 件（新しく ' + (raw.ids.size - before) + '）、合計 ' + raw.ids.size);
+              if (n <= 0) break;
+              if (j[0] && j[0].id === prevFirst) break;
+              prevFirst = j[0] && j[0].id;
+              if (n < per) break;
               await sleep(300);
             }
           } catch (e) { B.log('一覧の取得に失敗: ' + e); }
-        }
+        } else B.log('一覧の問い合わせを見つけていません');
         if (raw.accountId) raw.ids.delete(raw.accountId);
         const ids = [...raw.ids];
         if (!raw.detailUrl) throw new Error('だれか1人の名刺を開いてから押してください');

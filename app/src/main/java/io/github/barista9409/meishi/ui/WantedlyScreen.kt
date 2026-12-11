@@ -85,6 +85,8 @@ fun WantedlyScreen(vm: MainViewModel, onBack: () -> Unit) {
     var resultText by remember { mutableStateOf<String?>(null) }
 
     val queue = remember { Channel<String>(Channel.UNLIMITED) }
+    // 問い合わせの経過（件数と応答のコードだけ。名前などの値は入らない）
+    val logs = remember { androidx.compose.runtime.mutableStateListOf<String>() }
     var token by remember { mutableStateOf("") }
     var template by remember { mutableStateOf("") }
     var finishedFetching by remember { mutableStateOf(false) }
@@ -125,7 +127,7 @@ fun WantedlyScreen(vm: MainViewModel, onBack: () -> Unit) {
                 }
             }
             @JavascriptInterface fun error(msg: String) { scope.launch { running = false; resultText = msg } }
-            @JavascriptInterface fun log(msg: String) { android.util.Log.w("Wantedly", msg) }
+            @JavascriptInterface fun log(msg: String) { scope.launch { logs += msg } }
         }
     }
 
@@ -187,7 +189,16 @@ fun WantedlyScreen(vm: MainViewModel, onBack: () -> Unit) {
                         Text("受け取り $fetched / $total　登録 ${added + merged}　画像 $images", style = MaterialTheme.typography.bodySmall)
                         LinearProgressIndicator(progress = { (added + merged + failed).toFloat() / total }, modifier = Modifier.fillMaxWidth().padding(top = 4.dp))
                     }
-                    if (resultText != null && !running) TextButton(onClick = onBack) { Text("一覧に戻る") }
+                    if (logs.isNotEmpty()) {
+                        Text(logs.takeLast(4).joinToString("\n"), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    if (resultText != null && !running) Row {
+                        TextButton(onClick = onBack) { Text("一覧に戻る") }
+                        if (logs.isNotEmpty()) TextButton(onClick = {
+                            ctx.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("経過", logs.joinToString("\n")))
+                            Toast.makeText(ctx, "経過をコピーしました", Toast.LENGTH_SHORT).show()
+                        }) { Text("経過をコピー") }
+                    }
                 }
             }
             AndroidView(
@@ -228,7 +239,7 @@ fun WantedlyScreen(vm: MainViewModel, onBack: () -> Unit) {
                         if (w.url?.startsWith("https://people.wantedly.com") != true) {
                             Toast.makeText(ctx, "Wantedly People の画面で押してください", Toast.LENGTH_SHORT).show(); return@Button
                         }
-                        running = true; resultText = null; finishedFetching = false
+                        running = true; resultText = null; finishedFetching = false; logs.clear()
                         total = 0; fetched = 0; added = 0; merged = 0; images = 0; failed = 0; fetchFailures = 0
                         w.evaluateJavascript("__wp.exportAll(); 0", null)
                     },
