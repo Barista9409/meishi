@@ -105,9 +105,12 @@ class MainActivity : FragmentActivity() {
             composable("settings") {
                 SettingsScreen(
                     vm, onBack = { nav.popBackStack() }, onImport = { nav.navigate("import") }, onWantedly = { nav.navigate("wantedly") }, onWantedlyDelete = { nav.navigate("wantedly-delete") },
+                    onGuide = { nav.navigate(if (it) "guide-ai" else "guide-share") },
                     onSecurityChanged = ::applySecurity, onUpdateFound = { pendingUpdate = it },
                 )
             }
+            composable("guide-share") { io.github.barista9409.meishi.ui.GuideScreen(ai = false, onBack = { nav.popBackStack() }) }
+            composable("guide-ai") { io.github.barista9409.meishi.ui.GuideScreen(ai = true, onBack = { nav.popBackStack() }) }
             composable("import") { ImportScreen(vm, onBack = { nav.popBackStack() }) }
             composable("wantedly") { io.github.barista9409.meishi.ui.WantedlyScreen(vm, onBack = { nav.popBackStack() }) }
             composable("wantedly-delete") { io.github.barista9409.meishi.ui.WantedlyScreen(vm, deleteMode = true, onBack = { nav.popBackStack() }) }

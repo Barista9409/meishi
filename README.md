@@ -17,6 +17,19 @@
 - **アプリ内更新**：1日ごとに新しい版を確認して通知。アプリの中でダウンロード → SHA-256・パッケージ名・署名を確かめてインストール
 - **セキュリティ**：起動時のロック（指紋・顔・画面ロック）、スクリーンショット禁止（どちらも設定で入／切）
 
+## 入れ方・人に教える
+- ダウンロード（いつも最新）：https://github.com/Barista9409/meishi/releases/latest/download/meishi.apk
+- リンクを開いてダウンロード →「開く」→「この提供元のアプリを許可」をオン →「インストール」。Android 用。新しい版はアプリが知らせる
+- アプリの設定 →「このアプリを人に教える」で、このリンクと説明を表示・コピー・共有できる（名刺のデータは送らない。`Guide.kt`・`ui/GuideScreen.kt`）
+
+## AI と使う（Claude・ChatGPT）
+GitHub で同期しておくと、AI に同期先のリポジトリを読み書きしてもらえる（名刺の写真から登録・読み取りの直し・整理など）。手引きはアプリの設定 →「AI と使う（Claude・ChatGPT）」。
+- 準備：非公開リポジトリを作り、そのリポジトリだけの Fine-grained token（Contents の Read and write）を作って、設定の「GitHub で同期」に入れる
+- アプリは同期先に AI 向けの決まり（`CLAUDE.md`・`AGENTS.md`。名刺の形・updatedAt を今にする・消すのは頼んだときだけ など）を、まだないときだけ置く
+- Claude：Claude Code で GitHub をつなぎ、リポジトリを選んで頼む（`CLAUDE.md` を読む）。main に push してもらう
+- ChatGPT：Codex で GitHub をつなぎ、リポジトリを選んで頼む（`AGENTS.md` を読む）。プルリクエストで出たら Merge するとアプリに届く（アプリは main だけを見る）
+- ふつうのチャットの GitHub 連携は読むだけ。AI に頼むと名刺の情報がそのサービスに送られる。鍵はチャットに貼らない
+
 ## データの扱い
 - 名刺のデータ（Room の DB）と画像は、アプリ専用の領域（`filesDir/cards/`）だけに置く。ほかのアプリからは見えない
 - Google のクラウドバックアップ・機種変更時の自動転送の対象から外している（`allowBackup=false`、`data_extraction_rules.xml`）

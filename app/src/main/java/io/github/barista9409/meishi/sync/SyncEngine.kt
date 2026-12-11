@@ -161,6 +161,9 @@ class SyncEngine(private val context: Context) {
                 .forEach { changes += GitHub.Change(it, delete = true) }
         }
 
+        // AI 向けの決まり（CLAUDE.md・AGENTS.md）がなければ置く。あれば上書きしない
+        for (name in RULE_FILES) if (name !in tree) changes += GitHub.Change(name, content = io.github.barista9409.meishi.Guide.REPO_RULES)
+
         if (changes.isNotEmpty()) {
             progress("送っています（名刺 ${r.pushed}）")
             val msg = "アプリから同期（送った名刺 ${r.pushed}・消した名刺 ${r.deletedRemote}）"
@@ -182,6 +185,7 @@ class SyncEngine(private val context: Context) {
         /** 1回で受け取る名刺の数と、同時に取りに行く数 */
         private const val CARDS_PER_ROUND = 400
         private const val PARALLEL = 8
+        private val RULE_FILES = listOf("CLAUDE.md", "AGENTS.md")
         private val lock = Mutex()
 
         /** リポジトリに置く形。人が読み書きしやすいよう字下げする（検索用の項目は入れない） */

@@ -57,7 +57,7 @@ import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit, onImport: () -> Unit, onWantedly: () -> Unit, onWantedlyDelete: () -> Unit, onSecurityChanged: () -> Unit, onUpdateFound: (UpdateInfo?) -> Unit) {
+fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit, onImport: () -> Unit, onWantedly: () -> Unit, onWantedlyDelete: () -> Unit, onGuide: (ai: Boolean) -> Unit, onSecurityChanged: () -> Unit, onUpdateFound: (UpdateInfo?) -> Unit) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val settings = vm.settings
@@ -223,6 +223,7 @@ fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit, onImport: () -> Unit, 
             ClickRow("バックアップから復元", "このアプリで保存したバックアップ（zip）") { restore.launch(arrayOf("application/zip", "application/octet-stream", "*/*")) }
 
             Section("GitHub で同期")
+            ClickRow("AI と使う（Claude・ChatGPT）", "名刺の写真から登録・読み取りの直し・整理を AI に頼む手引き") { onGuide(true) }
             ClickRow(
                 if (syncRepo.isEmpty()) "同期の設定" else "同期先 → $syncRepo",
                 if (syncRepo.isEmpty()) "名刺のデータと画像を、あなたの GitHub の非公開リポジトリと同期します。Claude に写真を送って登録したり、データを整理してもらったりできます"
@@ -277,6 +278,8 @@ fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit, onImport: () -> Unit, 
                     "外へ出すのは、設定したときの GitHub の同期・自動バックアップ・Android の標準バックアップ（文字の情報だけ）です。",
                 Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodySmall,
             )
+            ClickRow("このアプリを人に教える", "ダウンロードのリンクと説明を表示・共有します（名刺のデータは送りません）") { onGuide(false) }
+            ClickRow("AI と使う（Claude・ChatGPT）", "使い方の手引き") { onGuide(true) }
             ClickRow("使っているライブラリ", null) { dialog = LICENSES }
             Spacer(Modifier.height(48.dp))
         }
