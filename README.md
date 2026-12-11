@@ -55,7 +55,7 @@ keyPassword=...
    - 置かれるファイル：`meishi-<版>.apk`、`meishi-<版>.apk.sha256`、`meishi.apk`（いつも同じ名前）、`update.json`
 3. アプリは `https://github.com/Barista9409/meishi/releases/latest/download/update.json` を見て、新しい版を知らせる
 - versionCode は「主×10000＋副×100＋修正」（副・修正は 99 まで）。前回より大きくないと止まる
-- 必要な Secrets：`KEYSTORE_BASE64`、`KEYSTORE_PASSWORD`、`KEY_ALIAS`、`KEY_PASSWORD`。Release の作成は `GITHUB_TOKEN` で行う（個人用トークンは不要）
+- 必要な Secrets：`KEYSTORE_BASE64`、`KEYSTORE_PASSWORD`、`KEY_PASSWORD`（鍵の別名 `meishi` はワークフローに固定で書いてある）。Release の作成は `GITHUB_TOKEN` で行う（個人用トークンは不要）
 
 ## ライブラリ
 | 名前 | 用途 | ライセンス |

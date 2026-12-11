@@ -64,7 +64,8 @@ jobs:
       - name: テストとビルド
         env:
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          # 鍵の別名は秘密ではないので固定（Secrets の KEY_ALIAS は使わない）
+          KEY_ALIAS: meishi
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           chmod +x gradlew
