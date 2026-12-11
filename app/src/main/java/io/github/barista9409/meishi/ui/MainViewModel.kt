@@ -68,7 +68,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             .groupBy { Normalizer.forSearch(it.company).ifEmpty { "" } }
             .map { (_, list) ->
                 val name = list.first().company.ifBlank { "（会社名なし）" }
-                CompanyGroup(name, list.firstOrNull { it.companyKana.isNotBlank() }?.companyKana ?: name, list)
+                CompanyGroup(name, Card.companySortKey(list.first().company, list.firstOrNull { it.companyKana.isNotBlank() }?.companyKana ?: ""), list)
             }
             .sortedWith(compareBy<CompanyGroup> { it.name == "（会社名なし）" }.thenBy { Normalizer.forSearch(stripCorp(it.sortKey)) })
     }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
@@ -216,7 +216,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         ShotResult(attached, had, noCard, unmatched)
     }
 
-    enum class WantedlyOutcome { ADDED, MERGED, FAILED }
+    enum class WantedlyOutcome { ADDED, MERGED, SEPARATE, FAILED }
 
     /**
      * Wantedly People の1人分（詳細の JSON）を名刺にする。名刺の画像もダウンロードする。
@@ -224,16 +224,21 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      */
     suspend fun importWantedly(json: String, token: String, template: String): Pair<WantedlyOutcome, Boolean> = withContext(Dispatchers.IO) {
         val p = io.github.barista9409.meishi.importer.Wantedly.parse(json) ?: return@withContext WantedlyOutcome.FAILED to false
-        val existing = repo.getByUid(p.card.uid) ?: repo.findDuplicate(p.card)
+        val sameCard = repo.getByUid(p.card.uid)
+        val dup = if (sameCard == null) repo.findDuplicate(p.card) else null
+        // 同じ人でも Wantedly の別の名刺（転職・異動の前後など）は、前の名刺を残したまま別に登録する
+        val separate = dup != null && dup.uid.startsWith("wantedly-")
+        val existing = sameCard ?: dup?.takeUnless { separate }
         val needImage = existing?.frontImage == null && p.imageUrl != null
         val image = if (needImage) downloadImage(p.imageUrl!!, token, template) else null
         if (existing == null) {
             repo.add(p.card.copy(frontImage = image))
-            WantedlyOutcome.ADDED to (image != null)
+            (if (separate) WantedlyOutcome.SEPARATE else WantedlyOutcome.ADDED) to (image != null)
         } else {
             val e = existing; val w = p.card
             fun pick(a: String, b: String) = a.ifBlank { b }
             repo.save(e.copy(
+                uid = if (e.uid.startsWith("wantedly-")) e.uid else w.uid,
                 name = pick(e.name, w.name), nameKana = pick(e.nameKana, w.nameKana), company = pick(e.company, w.company),
                 companyKana = pick(e.companyKana, w.companyKana), department = pick(e.department, w.department), title = pick(e.title, w.title),
                 postalCode = pick(e.postalCode, w.postalCode), address = pick(e.address, w.address), phone = pick(e.phone, w.phone),

@@ -57,7 +57,7 @@ data class Card(
 
     /** 並び替え・見出しに使う読み */
     val sortName: String get() = nameKana.ifBlank { name }
-    val sortCompany: String get() = companyKana.ifBlank { company }
+    val sortCompany: String get() = companySortKey(company, companyKana)
     val displayName: String get() = name.ifBlank { "（名前なし）" }
 
     companion object {
@@ -67,5 +67,17 @@ data class Card(
         fun joinTags(list: List<String>): String = list.map { it.trim() }.filter { it.isNotEmpty() }.distinct().joinToString("\n")
 
         private fun digitsOnly(s: String) = s.filter { it.isDigit() }
+
+        private val CORP = Regex("""株式会社|有限会社|合同会社|一般社団法人|公益社団法人|一般財団法人|公益財団法人|国立大学法人|\(株\)|（株）|㈱|\(有\)|㈲""")
+
+        /**
+         * 会社名の並び替えに使う読み。英字・数字で始まる会社名は会社名そのもので並べる
+         * （読みが古いまま残っていても、会社名を直せば並びが変わるように）
+         */
+        fun companySortKey(company: String, kana: String): String {
+            val head = CORP.replace(company, "").trim().firstOrNull()
+            val latin = head != null && (head in 'A'..'Z' || head in 'a'..'z' || head in '0'..'9' || head in 'Ａ'..'Ｚ' || head in 'ａ'..'ｚ' || head in '０'..'９')
+            return if (latin || kana.isBlank()) company else kana
+        }
     }
 }

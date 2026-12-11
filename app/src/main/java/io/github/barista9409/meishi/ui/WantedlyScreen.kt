@@ -80,6 +80,7 @@ fun WantedlyScreen(vm: MainViewModel, deleteMode: Boolean = false, onBack: () ->
     var fetched by remember { mutableIntStateOf(0) }
     var added by remember { mutableIntStateOf(0) }
     var merged by remember { mutableIntStateOf(0) }
+    var separate by remember { mutableIntStateOf(0) }
     var images by remember { mutableIntStateOf(0) }
     var failed by remember { mutableIntStateOf(0) }
     var resultText by remember { mutableStateOf<String?>(null) }
@@ -116,6 +117,7 @@ fun WantedlyScreen(vm: MainViewModel, deleteMode: Boolean = false, onBack: () ->
     fun summary() = buildString {
         append("Wantedly で見つかった ${total} 人を取り込みました。\n新しく ${added} 人を登録しました。")
         if (merged > 0) append("\nすでにいた ${merged} 人には、足りない項目と画像を足しました。")
+        if (separate > 0) append("\n同じ人の別の名刺 ${separate} 枚は、前の名刺を残したまま別の名刺として登録しました。")
         append("\n名刺の画像は ${images} 枚を取り込みました。")
         if (failed + fetchFailures > 0) append("\n${failed + fetchFailures} 人は取り込めませんでした（もう一度押すと、取り込めなかった人だけ足されます）。")
     }
@@ -127,6 +129,7 @@ fun WantedlyScreen(vm: MainViewModel, deleteMode: Boolean = false, onBack: () ->
             when (outcome) {
                 MainViewModel.WantedlyOutcome.ADDED -> added++
                 MainViewModel.WantedlyOutcome.MERGED -> merged++
+                MainViewModel.WantedlyOutcome.SEPARATE -> { added++; separate++ }
                 MainViewModel.WantedlyOutcome.FAILED -> failed++
             }
             if (gotImage) images++
@@ -328,7 +331,7 @@ fun WantedlyScreen(vm: MainViewModel, deleteMode: Boolean = false, onBack: () ->
                             Toast.makeText(ctx, "Wantedly People の画面で押してください", Toast.LENGTH_SHORT).show(); return@Button
                         }
                         running = true; resultText = null; finishedFetching = false; logs.clear()
-                        total = 0; fetched = 0; added = 0; merged = 0; images = 0; failed = 0; fetchFailures = 0
+                        total = 0; fetched = 0; added = 0; merged = 0; separate = 0; images = 0; failed = 0; fetchFailures = 0
                         w.evaluateJavascript("__wp.exportAll(); 0", null)
                     },
                     enabled = !running && foundIds > 0 && hasDetail,
