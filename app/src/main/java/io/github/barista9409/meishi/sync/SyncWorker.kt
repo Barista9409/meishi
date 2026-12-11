@@ -1,0 +1,98 @@
+package io.github.barista9409.meishi.sync
+
+import android.content.Context
+import androidx.work.Constraints
+import androidx.work.CoroutineWorker
+import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.ExistingWorkPolicy
+import androidx.work.NetworkType
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.PeriodicWorkRequestBuilder
+import androidx.work.WorkManager
+import androidx.work.WorkerParameters
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.concurrent.TimeUnit
+
+/** GitHub との同期。アプリを開いたとき・名刺を変えた少しあと・1時間ごと */
+class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
+    override suspend fun doWork(): Result {
+        val ok = run(applicationContext)
+        return if (ok || runAttemptCount >= 3) Result.success() else Result.retry()
+    }
+
+    companion object {
+        private const val PERIODIC = "sync-periodic"
+        private const val SOON = "sync-soon"
+        private const val MORE = "sync-more"
+
+        /** 同期の途中で名刺が変わったら、終わる前にもう1回まわす */
+        @Volatile private var dirty = false
+
+        suspend fun run(context: Context): Boolean {
+            val s = SyncSettings(context)
+            if (!s.configured) return true
+            val gh = GitHub(s.repo, s.token)
+            val engine = SyncEngine(context)
+            val start = System.currentTimeMillis()
+            val total = SyncEngine.Round()
+            val time = { SimpleDateFormat("yyyy/MM/dd HH:mm", Locale.JAPAN).format(Date()) }
+            return try {
+                var rounds = 0
+                var conflicts = 0
+                while (true) {
+                    dirty = false
+                    val r = try { engine.syncOnce(gh) } catch (e: GitHub.HttpError) {
+                        // ほかから先に書き込まれていたら読み直してやり直す
+                        if (e.code == 422 && conflicts < 5) { conflicts++; continue } else throw e
+                    }
+                    total.pulled += r.pulled; total.pushed += r.pushed; total.deletedLocal += r.deletedLocal; total.deletedRemote += r.deletedRemote
+                    total.more = r.more
+                    rounds++
+                    if (!(r.more || dirty) || System.currentTimeMillis() - start > 7 * 60_000 || rounds >= 50) break
+                }
+                s.lastSync = System.currentTimeMillis()
+                s.lastResult = buildString {
+                    append("${time()} に同期しました")
+                    val parts = listOfNotNull(
+                        total.pulled.takeIf { it > 0 }?.let { "受け取り $it" }, total.pushed.takeIf { it > 0 }?.let { "送信 $it" },
+                        total.deletedLocal.takeIf { it > 0 }?.let { "端末で削除 $it" }, total.deletedRemote.takeIf { it > 0 }?.let { "GitHub で削除 $it" },
+                    )
+                    if (parts.isNotEmpty()) append("（${parts.joinToString("・")}）")
+                    if (total.more) append("。続きはこのあと自動で行います")
+                }
+                if (total.more) WorkManager.getInstance(context).enqueueUniqueWork(MORE, ExistingWorkPolicy.KEEP,
+                    OneTimeWorkRequestBuilder<SyncWorker>().setConstraints(network).setInitialDelay(10, TimeUnit.SECONDS).build())
+                true
+            } catch (e: Exception) {
+                s.lastResult = "${time()} に同期できませんでした：${e.message ?: e.javaClass.simpleName}"
+                false
+            }
+        }
+
+        private val network = Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
+
+        fun schedule(context: Context) {
+            val wm = WorkManager.getInstance(context)
+            if (!SyncSettings(context).configured) { wm.cancelUniqueWork(PERIODIC); return }
+            wm.enqueueUniquePeriodicWork(PERIODIC, ExistingPeriodicWorkPolicy.UPDATE,
+                PeriodicWorkRequestBuilder<SyncWorker>(1, TimeUnit.HOURS).setConstraints(network).build())
+        }
+
+        fun runNow(context: Context) {
+            if (!SyncSettings(context).configured) return
+            dirty = true
+            WorkManager.getInstance(context).enqueueUniqueWork(SOON, ExistingWorkPolicy.KEEP,
+                OneTimeWorkRequestBuilder<SyncWorker>().setConstraints(network).build())
+        }
+
+        /** 名刺を変えたら、少し待ってから送る（続けて変えたときにまとめるため） */
+        fun requestSoon(context: Context) {
+            if (!SyncSettings(context).configured) return
+            dirty = true
+            WorkManager.getInstance(context).enqueueUniqueWork(SOON, ExistingWorkPolicy.KEEP,
+                OneTimeWorkRequestBuilder<SyncWorker>().setConstraints(network).setInitialDelay(20, TimeUnit.SECONDS).build())
+        }
+    }
+}

@@ -64,6 +64,19 @@ fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit, onImport: () -> Unit, 
     val updater = remember { Updater(ctx) }
     val backup = remember { Backup(ctx, vm.repo) }
     var dialog by remember { mutableStateOf<String?>(null) }
+    val sync = remember { io.github.barista9409.meishi.sync.SyncSettings(ctx) }
+    var syncRepo by remember { mutableStateOf(sync.repo) }
+    var syncResult by remember { mutableStateOf(sync.lastResult) }
+    var syncEdit by remember { mutableStateOf(false) }
+    var syncing by remember { mutableStateOf(false) }
+    // 同期の結果は裏で書き換わるので、ときどき読み直す
+    LaunchedEffect(Unit) {
+        while (true) {
+            kotlinx.coroutines.delay(1500)
+            val now = sync.lastResult
+            if (now != syncResult) { syncResult = now; syncing = false }
+        }
+    }
     var busy by remember { mutableStateOf<String?>(null) }
 
     // アップデート
@@ -202,6 +215,18 @@ fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit, onImport: () -> Unit, 
             ClickRow("ほかのサービスから取り込む", "Wantedly People などの CSV、vCard（.vcf）、CSV と画像の zip", onImport)
             ClickRow("バックアップから復元", "このアプリで保存したバックアップ（zip）") { restore.launch(arrayOf("application/zip", "application/octet-stream", "*/*")) }
 
+            Section("GitHub で同期")
+            ClickRow(
+                if (syncRepo.isEmpty()) "同期の設定" else "同期先 → $syncRepo",
+                if (syncRepo.isEmpty()) "名刺のデータと画像を、あなたの GitHub の非公開リポジトリと同期します。Claude に写真を送って登録したり、データを整理してもらったりできます"
+                else "名刺を変えると少しあとに送ります。アプリを開いたときと1時間ごとに受け取ります",
+            ) { syncEdit = true }
+            if (syncRepo.isNotEmpty()) {
+                ClickRow(if (syncing) "同期しています…" else "今すぐ同期", syncResult.ifEmpty { null }) {
+                    syncing = true; io.github.barista9409.meishi.sync.SyncWorker.runNow(ctx)
+                }
+            }
+
             Section("バックアップ")
             ClickRow(
                 if (backupPlace == null) "自動バックアップの保存先を選ぶ" else "保存先を変える",
@@ -241,13 +266,54 @@ fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit, onImport: () -> Unit, 
 
             Section("このアプリについて")
             Text(
-                "名刺のデータと画像は、この端末のアプリ専用の場所だけに保存します。クラウドへの送信・Google のバックアップはしません。" +
-                    "文字の読み取りも端末の中で行います。通信するのはアップデートの確認とダウンロードだけです。",
+                "名刺のデータと画像は、この端末のアプリ専用の場所に保存します。文字の読み取りも端末の中で行います。" +
+                    "外へ出すのは、設定したときの GitHub の同期・自動バックアップ・Android の標準バックアップ（文字の情報だけ）です。",
                 Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodySmall,
             )
             ClickRow("使っているライブラリ", null) { dialog = LICENSES }
             Spacer(Modifier.height(48.dp))
         }
+    }
+
+    if (syncEdit) {
+        var r by remember { mutableStateOf(sync.repo) }
+        var t by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { syncEdit = false },
+            title = { Text("GitHub で同期") },
+            text = {
+                Column {
+                    Text("非公開リポジトリの「持ち主/名前」と、そのリポジトリだけに使える鍵（Fine-grained token。Contents の Read and write）を入れてください。鍵はこの端末の中だけに置き、Google のバックアップにも入れません。",
+                        style = MaterialTheme.typography.bodySmall)
+                    androidx.compose.material3.OutlinedTextField(r, { r = it }, label = { Text("リポジトリ（例：your-name/meishi-data）") },
+                        singleLine = true, modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
+                    androidx.compose.material3.OutlinedTextField(t, { t = it },
+                        label = { Text(if (sync.token.isEmpty()) "鍵" else "鍵（変えるときだけ入れる）") }, singleLine = true,
+                        visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                        modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
+                }
+            },
+            confirmButton = {
+                TextButton(enabled = r.trim().matches(Regex("""[\w.-]+/[\w.-]+""")) && (t.isNotBlank() || sync.token.isNotEmpty()), onClick = {
+                    if (r.trim() != sync.repo) io.github.barista9409.meishi.sync.SyncEngine(ctx).reset()
+                    sync.repo = r; if (t.isNotBlank()) sync.token = t
+                    syncRepo = sync.repo; syncEdit = false; syncing = true
+                    io.github.barista9409.meishi.sync.SyncWorker.schedule(ctx)
+                    io.github.barista9409.meishi.sync.SyncWorker.runNow(ctx)
+                }) { Text("保存して同期") }
+            },
+            dismissButton = {
+                Row {
+                    if (sync.repo.isNotEmpty()) TextButton(onClick = {
+                        sync.repo = ""; sync.token = ""; sync.lastResult = ""
+                        io.github.barista9409.meishi.sync.SyncEngine(ctx).reset()
+                        io.github.barista9409.meishi.sync.SyncWorker.schedule(ctx)
+                        syncRepo = ""; syncResult = ""; syncEdit = false
+                    }) { Text("同期をやめる") }
+                    TextButton(onClick = { syncEdit = false }) { Text("閉じる") }
+                }
+            },
+        )
     }
 
     when (val d = dialog) {

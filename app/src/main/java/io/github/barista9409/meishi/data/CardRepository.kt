@@ -4,6 +4,7 @@ import android.content.Context
 import kotlinx.coroutines.flow.Flow
 
 class CardRepository(context: Context) {
+    private val appContext = context.applicationContext
     private val dao = AppDatabase.get(context).cards()
     val images = ImageStore(context)
 
@@ -17,13 +18,32 @@ class CardRepository(context: Context) {
     suspend fun add(card: Card): Long {
         val now = System.currentTimeMillis()
         return dao.insert(card.copy(id = 0, createdAt = card.createdAt.takeIf { it > 0 } ?: now, updatedAt = now).withSearchText())
+            .also { changed() }
     }
 
     suspend fun save(card: Card) {
         dao.update(card.copy(updatedAt = System.currentTimeMillis()).withSearchText())
+        changed()
     }
 
     suspend fun delete(card: Card) {
+        dao.delete(card.id)
+        images.delete(card.frontImage)
+        images.delete(card.backImage)
+        changed()
+    }
+
+    /** 名刺が変わったら、少しあとに GitHub と同期する（設定してあるときだけ） */
+    private fun changed() = io.github.barista9409.meishi.sync.SyncWorker.requestSoon(appContext)
+
+    /** 同期で受け取った名刺を、更新日時を変えずに入れる（入れたことで、また送り返さないように） */
+    suspend fun putFromSync(card: Card): Card {
+        val old = dao.getByUid(card.uid)
+        val c = card.copy(id = old?.id ?: 0).withSearchText()
+        return if (old == null) c.copy(id = dao.insert(c)) else c.also { dao.update(it) }
+    }
+
+    suspend fun deleteFromSync(card: Card) {
         dao.delete(card.id)
         images.delete(card.frontImage)
         images.delete(card.backImage)

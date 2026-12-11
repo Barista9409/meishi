@@ -1,0 +1,156 @@
+package io.github.barista9409.meishi.sync
+
+import android.content.Context
+import io.github.barista9409.meishi.backup.Backup
+import io.github.barista9409.meishi.data.Card
+import io.github.barista9409.meishi.data.CardRepository
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import org.json.JSONObject
+import java.io.File
+
+/**
+ * 名刺のデータを GitHub の非公開リポジトリと同期する。
+ * リポジトリには cards/<uid>.json（1枚1ファイル）と images/<ファイル名>（名刺の画像）を置く。
+ * Claude などがリポジトリで名刺を足したり直したりしても、次の同期で端末に入る
+ */
+class SyncEngine(private val context: Context) {
+    data class Round(var pulled: Int = 0, var pushed: Int = 0, var deletedLocal: Int = 0, var deletedRemote: Int = 0, var more: Boolean = false)
+
+    private val repo = CardRepository(context)
+    private val stateFile = File(context.filesDir, "sync/state.json")
+
+    /** 前回の同期のときの状態（uid → GitHub の sha と端末の更新日時） */
+    private fun loadState(): MutableMap<String, SyncPlan.Known> {
+        val out = mutableMapOf<String, SyncPlan.Known>()
+        runCatching {
+            val j = JSONObject(stateFile.readText())
+            j.keys().forEach { k -> j.getJSONObject(k).let { out[k] = SyncPlan.Known(it.getString("sha"), it.getLong("updatedAt")) } }
+        }
+        return out
+    }
+
+    private fun saveState(s: Map<String, SyncPlan.Known>) {
+        val j = JSONObject()
+        s.forEach { (k, v) -> j.put(k, JSONObject().put("sha", v.sha).put("updatedAt", v.updatedAt)) }
+        stateFile.parentFile?.mkdirs()
+        val tmp = File(stateFile.path + ".tmp")
+        tmp.writeText(j.toString())
+        tmp.renameTo(stateFile)
+    }
+
+    /** リポジトリを変えたときは、前の記録を捨てる（別のリポジトリの状態で端末の名刺を消さないため） */
+    fun reset() { stateFile.delete() }
+
+    /** 1回分。通信や時間の都合で残ったものがあれば more = true */
+    suspend fun syncOnce(gh: GitHub): Round = lock.withLock {
+        val r = Round()
+        val head = gh.head()
+        val tree = gh.tree(head.tree)
+        val remoteUids0 = tree.keys.filter { it.startsWith(CARDS) && it.endsWith(".json") }
+        var state = loadState()
+        // GitHub 側に名刺が1枚もないとき（別のリポジトリに変えた・作り直したなど）は、端末の名刺を消さずに全部送り直す
+        if (remoteUids0.isEmpty() && state.isNotEmpty()) state = mutableMapOf()
+        val locals = repo.getAll().associateBy { it.uid }
+        val remoteUids = tree.keys.filter { it.startsWith(CARDS) && it.endsWith(".json") }
+            .map { it.removePrefix(CARDS).removeSuffix(".json") }
+        val uids = (remoteUids + locals.keys + state.keys).toSortedSet()
+
+        val changes = mutableListOf<GitHub.Change>()
+        val afterCommit = mutableMapOf<String, SyncPlan.Known?>()
+        val queuedImages = mutableSetOf<String>()
+        var downloads = DOWNLOADS_PER_ROUND
+        var uploads = UPLOADS_PER_ROUND
+
+        for (uid in uids) {
+            val path = "$CARDS$uid.json"
+            val local = locals[uid]
+            val rSha = tree[path]
+            var action = SyncPlan.decide(rSha, local?.updatedAt, state[uid])
+            var remoteCard: Card? = null
+            if (action == SyncPlan.Action.BOTH) {
+                remoteCard = Backup.fromJson(JSONObject(gh.blob(rSha!!).toString(Charsets.UTF_8)))
+                action = SyncPlan.resolve(local!!.updatedAt, remoteCard.updatedAt)
+            }
+            when (action) {
+                SyncPlan.Action.NONE -> state[uid] = SyncPlan.Known(rSha!!, local!!.updatedAt)
+                SyncPlan.Action.FORGET -> state.remove(uid)
+                SyncPlan.Action.PULL -> {
+                    val card = (remoteCard ?: Backup.fromJson(JSONObject(gh.blob(rSha!!).toString(Charsets.UTF_8)))).copy(uid = uid)
+                    // 画像をそろえる。足りなければ次の回へ
+                    var ok = true
+                    fun image(name: String?): String? {
+                        if (name.isNullOrBlank()) return null
+                        if (repo.images.file(name).exists()) return name
+                        val sha = tree["$IMAGES$name"] ?: return null
+                        if (downloads <= 0) { ok = false; return name }
+                        downloads--
+                        val tmp = File(repo.images.dir, "$name.part")
+                        tmp.writeBytes(gh.blob(sha)); tmp.renameTo(repo.images.file(name))
+                        return name
+                    }
+                    val front = image(card.frontImage); val back = image(card.backImage)
+                    if (!ok) { r.more = true; continue }
+                    val saved = repo.putFromSync(card.copy(frontImage = front, backImage = back))
+                    // 前の画像が使われなくなったら消す
+                    listOfNotNull(local?.frontImage, local?.backImage).filter { it != saved.frontImage && it != saved.backImage }.forEach { repo.images.delete(it) }
+                    state[uid] = SyncPlan.Known(rSha!!, saved.updatedAt)
+                    r.pulled++
+                }
+                SyncPlan.Action.PUSH -> {
+                    val card = local!!
+                    var ok = true
+                    for (name in listOfNotNull(card.frontImage, card.backImage)) {
+                        val p = "$IMAGES$name"
+                        if (p in tree || name in queuedImages) continue
+                        val f = repo.images.file(name)
+                        if (!f.exists()) continue
+                        if (uploads <= 0) { ok = false; break }
+                        uploads--
+                        changes += GitHub.Change(p, sha = gh.uploadBlob(f.readBytes()))
+                        queuedImages += name
+                    }
+                    if (!ok) { r.more = true; continue }
+                    val text = cardJson(card)
+                    val sha = GitHub.blobSha(text.toByteArray())
+                    if (sha != rSha) { changes += GitHub.Change(path, content = text); r.pushed++ }
+                    afterCommit[uid] = SyncPlan.Known(sha, card.updatedAt)
+                }
+                SyncPlan.Action.DELETE_LOCAL -> { repo.deleteFromSync(local!!); state.remove(uid); r.deletedLocal++ }
+                SyncPlan.Action.DELETE_REMOTE -> { changes += GitHub.Change(path, delete = true); afterCommit[uid] = null; r.deletedRemote++ }
+                SyncPlan.Action.BOTH -> {}
+            }
+        }
+        // 引いた・消した分の記録はここで残す（コミットに失敗しても、やり直しで二重にしない）
+        saveState(state)
+
+        // どの名刺にも使われなくなった画像を GitHub から消す（全部そろったときだけ）
+        if (!r.more) {
+            val used = repo.getAll().flatMap { listOfNotNull(it.frontImage, it.backImage) }.toSet() + queuedImages
+            tree.keys.filter { it.startsWith(IMAGES) && it.removePrefix(IMAGES) !in used }
+                .forEach { changes += GitHub.Change(it, delete = true) }
+        }
+
+        if (changes.isNotEmpty()) {
+            val msg = "アプリから同期（送った名刺 ${r.pushed}・消した名刺 ${r.deletedRemote}）"
+            gh.commit(head, changes, msg)
+            afterCommit.forEach { (k, v) -> if (v == null) state.remove(k) else state[k] = v }
+            saveState(state)
+        } else {
+            afterCommit.forEach { (k, v) -> if (v == null) state.remove(k) else state[k] = v }
+            saveState(state)
+        }
+        r
+    }
+
+    companion object {
+        const val CARDS = "cards/"
+        const val IMAGES = "images/"
+        private const val DOWNLOADS_PER_ROUND = 60
+        private const val UPLOADS_PER_ROUND = 40
+        private val lock = Mutex()
+
+        /** リポジトリに置く形。人が読み書きしやすいよう字下げする（検索用の項目は入れない） */
+        fun cardJson(c: Card): String = Backup.toJson(c).toString(2) + "\n"
+    }
+}
