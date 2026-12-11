@@ -1,0 +1,237 @@
+package io.github.barista9409.meishi.ui
+
+import android.content.Intent
+import android.net.Uri
+import android.provider.Settings as AndroidSettings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.biometric.BiometricManager
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import io.github.barista9409.meishi.backup.Backup
+import io.github.barista9409.meishi.update.UpdateInfo
+import io.github.barista9409.meishi.update.UpdateWorker
+import io.github.barista9409.meishi.update.Updater
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit, onImport: () -> Unit, onSecurityChanged: () -> Unit, onUpdateFound: (UpdateInfo?) -> Unit) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val settings = vm.settings
+    val updater = remember { Updater(ctx) }
+    val backup = remember { Backup(ctx, vm.repo) }
+    var dialog by remember { mutableStateOf<String?>(null) }
+    var busy by remember { mutableStateOf<String?>(null) }
+
+    // アップデート
+    var pending by remember { mutableStateOf(updater.pending()) }
+    var updateStatus by remember { mutableStateOf("") }
+    var downloading by remember { mutableStateOf(false) }
+    var progress by remember { mutableFloatStateOf(0f) }
+    var autoCheck by remember { mutableStateOf(settings.autoUpdateCheck) }
+    var wifiOnly by remember { mutableStateOf(settings.updateWifiOnly) }
+    var appLock by remember { mutableStateOf(settings.appLock) }
+    var noScreenshot by remember { mutableStateOf(settings.blockScreenshots) }
+
+    fun checkUpdate() {
+        updateStatus = "確認中…"
+        scope.launch {
+            updateStatus = try {
+                val info = updater.check()
+                pending = info; onUpdateFound(info)
+                if (info == null) "最新の版です" else "新しい版 ${info.versionName} があります"
+            } catch (e: Exception) { "確認できませんでした：${e.message}" }
+        }
+    }
+
+    fun install(info: UpdateInfo) {
+        if (!updater.canInstall()) { dialog = "install_permission"; return }
+        downloading = true; progress = 0f
+        scope.launch {
+            try {
+                updater.downloadAndInstall(info) { progress = it }
+                updateStatus = "インストールしています…"
+            } catch (e: Exception) {
+                updateStatus = "アップデートできませんでした：${e.message}"
+            } finally { downloading = false }
+        }
+    }
+
+    val exportZip = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
+        uri ?: return@rememberLauncherForActivityResult
+        busy = "書き出し中…"
+        scope.launch {
+            dialog = try { "バックアップを保存しました（${withContext(Dispatchers.IO) { backup.exportZip(uri) }} 件）" } catch (e: Exception) { "保存できませんでした：${e.message}" }
+            busy = null
+        }
+    }
+    val exportCsv = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri ->
+        uri ?: return@rememberLauncherForActivityResult
+        busy = "書き出し中…"
+        scope.launch {
+            dialog = try { "CSV を保存しました（${withContext(Dispatchers.IO) { backup.exportCsv(uri) }} 件）" } catch (e: Exception) { "保存できませんでした：${e.message}" }
+            busy = null
+        }
+    }
+    val restore = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        uri ?: return@rememberLauncherForActivityResult
+        busy = "復元中…"
+        scope.launch {
+            dialog = try {
+                val r = withContext(Dispatchers.IO) { backup.restoreZip(uri) }
+                "復元しました：${r.added} 件を追加（すでにある ${r.skipped} 件はとばしました）"
+            } catch (e: Exception) { "復元できませんでした：${e.message}" }
+            busy = null
+        }
+    }
+
+    LaunchedEffect(Unit) { if (pending != null) updateStatus = "新しい版 ${pending!!.versionName} があります" }
+    val today = SimpleDateFormat("yyyyMMdd", Locale.JAPAN).format(Date())
+
+    Scaffold(topBar = {
+        TopAppBar(title = { Text("設定") }, navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "戻る") } })
+    }) { pad ->
+        Column(Modifier.fillMaxSize().padding(pad).verticalScroll(rememberScrollState())) {
+            busy?.let { Column(Modifier.padding(16.dp)) { Text(it); LinearProgressIndicator(Modifier.fillMaxWidth()) } }
+
+            Section("アップデート")
+            Text("今の版：${updater.currentVersionName}", Modifier.padding(horizontal = 16.dp))
+            if (settings.lastUpdateCheck > 0) {
+                Text("前回の確認：${SimpleDateFormat("yyyy/MM/dd HH:mm", Locale.JAPAN).format(Date(settings.lastUpdateCheck))}",
+                    Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            if (updateStatus.isNotEmpty()) Text(updateStatus, Modifier.padding(horizontal = 16.dp, vertical = 4.dp), color = MaterialTheme.colorScheme.primary)
+            pending?.let { info ->
+                if (info.notes.isNotBlank()) Text(info.notes, Modifier.padding(horizontal = 16.dp, vertical = 4.dp), style = MaterialTheme.typography.bodySmall)
+                if (downloading) LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth().padding(16.dp))
+                else Button(onClick = { install(info) }, Modifier.padding(horizontal = 16.dp)) { Text("${info.versionName} にアップデート") }
+            }
+            OutlinedButton(onClick = ::checkUpdate, Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) { Text("今すぐ確認") }
+            SwitchRow("毎日自動で確認する", "新しい版があれば通知します", autoCheck) {
+                autoCheck = it; settings.autoUpdateCheck = it; UpdateWorker.schedule(ctx)
+            }
+            SwitchRow("Wi-Fi のときだけ確認する", null, wifiOnly, enabled = autoCheck) {
+                wifiOnly = it; settings.updateWifiOnly = it; UpdateWorker.schedule(ctx)
+            }
+
+            Section("取り込み")
+            ClickRow("ほかのサービスから取り込む", "Wantedly People などの CSV、vCard（.vcf）、CSV と画像の zip", onImport)
+            ClickRow("バックアップから復元", "このアプリで保存したバックアップ（zip）") { restore.launch(arrayOf("application/zip", "application/octet-stream", "*/*")) }
+
+            Section("書き出し（機種変更・控え）")
+            ClickRow("バックアップを保存", "画像つき zip。機種変更のときはこれを新しい端末で復元します") { exportZip.launch("meishi-backup-$today.zip") }
+            ClickRow("CSV で書き出す", "画像は含みません（Excel で開けます）") { exportCsv.launch("meishi-$today.csv") }
+
+            Section("セキュリティ")
+            val canLock = remember {
+                BiometricManager.from(ctx).canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_WEAK or BiometricManager.Authenticators.DEVICE_CREDENTIAL) ==
+                    BiometricManager.BIOMETRIC_SUCCESS
+            }
+            SwitchRow("アプリを開くときにロックする", if (canLock) "指紋・顔・画面ロックで解除" else "端末に画面ロックを設定すると使えます", appLock, enabled = canLock || appLock) {
+                appLock = it; settings.appLock = it; onSecurityChanged()
+            }
+            SwitchRow("スクリーンショットを禁止する", "履歴（最近使ったアプリ）の画面にも中身を出さない", noScreenshot) {
+                noScreenshot = it; settings.blockScreenshots = it; onSecurityChanged()
+            }
+
+            Section("このアプリについて")
+            Text(
+                "名刺のデータと画像は、この端末のアプリ専用の場所だけに保存します。クラウドへの送信・Google のバックアップはしません。" +
+                    "文字の読み取りも端末の中で行います。通信するのはアップデートの確認とダウンロードだけです。",
+                Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodySmall,
+            )
+            ClickRow("使っているライブラリ", null) { dialog = LICENSES }
+            Spacer(Modifier.height(48.dp))
+        }
+    }
+
+    when (val d = dialog) {
+        null -> {}
+        "install_permission" -> AlertDialog(
+            onDismissRequest = { dialog = null },
+            title = { Text("インストールの許可が必要です") },
+            text = { Text("アプリ内でアップデートするには、このアプリに「不明なアプリのインストール」を許可してください。許可したら、もう一度アップデートを押してください。") },
+            confirmButton = {
+                TextButton(onClick = {
+                    dialog = null
+                    ctx.startActivity(Intent(AndroidSettings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${ctx.packageName}")))
+                }) { Text("設定を開く") }
+            },
+            dismissButton = { TextButton(onClick = { dialog = null }) { Text("やめる") } },
+        )
+        else -> AlertDialog(onDismissRequest = { dialog = null }, text = { Text(d) }, confirmButton = { TextButton(onClick = { dialog = null }) { Text("OK") } })
+    }
+}
+
+@Composable
+private fun Section(title: String) {
+    HorizontalDivider(Modifier.padding(top = 16.dp))
+    Text(title, Modifier.padding(16.dp, 12.dp, 16.dp, 4.dp), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+}
+
+@Composable
+private fun ClickRow(title: String, sub: String?, onClick: () -> Unit) {
+    Column(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 12.dp)) {
+        Text(title, style = MaterialTheme.typography.bodyLarge)
+        sub?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+    }
+}
+
+@Composable
+private fun SwitchRow(title: String, sub: String?, checked: Boolean, enabled: Boolean = true, onChange: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth().clickable(enabled = enabled) { onChange(!checked) }.padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.bodyLarge)
+            sub?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        }
+        Switch(checked, onChange, enabled = enabled)
+    }
+}
+
+private const val LICENSES = """・AndroidX（Compose、Room、WorkManager、Biometric ほか）— Apache License 2.0
+・Kotlin、kotlinx.coroutines — Apache License 2.0
+・Coil — Apache License 2.0
+・ML Kit 文字認識（日本語）・Document Scanner — ML Kit 利用規約（Google APIs Terms of Service）"""

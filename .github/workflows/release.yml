@@ -1,0 +1,103 @@
+name: Release
+
+# 手動実行（Actions → Release → Run workflow）。署名付き APK を作り、GitHub Releases に置く。
+# アプリは releases/latest/download/update.json を見て、新しい版を知らせる。
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "版番号（例 0.2.0）。空なら VERSION ファイルの値"
+        required: false
+        default: ""
+      notes:
+        description: "変更点（アプリの更新画面に出る）"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    env:
+      # 署名鍵の SHA-256 指紋。違う鍵で署名すると入っているアプリを更新できないので、ここで止める
+      EXPECTED_CERT_SHA256: d62d602db674a30360304e50719183ca5dcc58370a352fd3fe83dff79658b526
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 版番号を決める
+        id: ver
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          V="$INPUT_VERSION"
+          [ -z "$V" ] && V="$(tr -d '[:space:]' < VERSION)"
+          if ! echo "$V" | grep -Eq '^[0-9]+\.[0-9]{1,2}\.[0-9]{1,2}$'; then echo "版番号の形が違います: $V"; exit 1; fi
+          IFS=. read -r MA MI PA <<< "$V"
+          CODE=$((MA*10000 + MI*100 + PA))
+          PREV=$(curl -sfL "https://github.com/${{ github.repository }}/releases/latest/download/update.json" | jq -r '.versionCode // 0' || echo 0)
+          if [ "$CODE" -le "${PREV:-0}" ]; then echo "versionCode $CODE が前回 ($PREV) 以下です"; exit 1; fi
+          if git ls-remote --tags origin "refs/tags/v$V" | grep -q .; then echo "v$V はもうあります"; exit 1; fi
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+          echo "code=$CODE" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: 署名鍵を戻す
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ]; then echo "Secrets の KEYSTORE_BASE64 がありません"; exit 1; fi
+          echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
+          echo "KEYSTORE_FILE=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
+
+      - name: テストとビルド
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          chmod +x gradlew
+          ./gradlew --no-daemon testDebugUnitTest assembleRelease \
+            -PappVersionName=${{ steps.ver.outputs.version }} -PappVersionCode=${{ steps.ver.outputs.code }}
+
+      - name: 署名を確かめて配布ファイルを作る
+        id: files
+        env:
+          NOTES: ${{ inputs.notes }}
+        run: |
+          V=${{ steps.ver.outputs.version }}
+          APK=app/build/outputs/apk/release/app-release.apk
+          APKSIGNER=$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)apksigner
+          CERT=$("$APKSIGNER" verify --print-certs "$APK" | grep -m1 'SHA-256 digest' | awk '{print $NF}')
+          if [ "$CERT" != "$EXPECTED_CERT_SHA256" ]; then echo "署名鍵が違います: $CERT"; exit 1; fi
+          mkdir -p dist
+          cp "$APK" "dist/meishi-$V.apk"
+          cp "$APK" dist/meishi.apk
+          SHA=$(sha256sum "dist/meishi-$V.apk" | awk '{print $1}')
+          echo "$SHA  meishi-$V.apk" > "dist/meishi-$V.apk.sha256"
+          jq -n --arg v "$V" --argjson c ${{ steps.ver.outputs.code }} \
+            --arg url "https://github.com/${{ github.repository }}/releases/download/v$V/meishi-$V.apk" \
+            --arg sha "$SHA" --arg notes "$NOTES" --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            '{versionName:$v, versionCode:$c, apkUrl:$url, sha256:$sha, notes:$notes, publishedAt:$at}' > dist/update.json
+          cat dist/update.json
+
+      - name: Release を作る
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NOTES: ${{ inputs.notes }}
+        run: |
+          V=${{ steps.ver.outputs.version }}
+          [ -z "$NOTES" ] && NOTES="v$V"
+          gh release create "v$V" dist/* --repo "${{ github.repository }}" --target "${{ github.sha }}" \
+            --title "名刺 v$V" --notes "$NOTES" --latest

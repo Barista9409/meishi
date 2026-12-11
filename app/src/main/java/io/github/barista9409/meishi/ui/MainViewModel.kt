@@ -1,0 +1,186 @@
+package io.github.barista9409.meishi.ui
+
+import android.app.Application
+import android.net.Uri
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import io.github.barista9409.meishi.Settings
+import io.github.barista9409.meishi.data.Card
+import io.github.barista9409.meishi.data.CardRepository
+import io.github.barista9409.meishi.data.Normalizer
+import io.github.barista9409.meishi.ocr.CardParser
+import io.github.barista9409.meishi.ocr.OcrEngine
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+enum class SortOrder(val key: String, val label: String) {
+    MET_DESC("met_desc", "交換日が新しい順"),
+    MET_ASC("met_asc", "交換日が古い順"),
+    NAME("name", "名前順"),
+    COMPANY("company", "会社名順"),
+    UPDATED("updated", "更新が新しい順");
+
+    companion object { fun of(key: String) = entries.firstOrNull { it.key == key } ?: MET_DESC }
+}
+
+data class Filter(
+    val query: String = "",
+    val tag: String? = null,
+    val company: String? = null,
+    val reviewOnly: Boolean = false,
+    val favoritesOnly: Boolean = false,
+) {
+    val active get() = query.isNotBlank() || tag != null || company != null || reviewOnly || favoritesOnly
+}
+
+data class CompanyGroup(val name: String, val sortKey: String, val cards: List<Card>)
+
+class MainViewModel(app: Application) : AndroidViewModel(app) {
+    val repo = CardRepository(app)
+    val settings = Settings(app)
+    private val ocr = OcrEngine(app)
+
+    val all: StateFlow<List<Card>> = repo.observeAll().stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+    val filter = MutableStateFlow(Filter())
+    val sort = MutableStateFlow(SortOrder.of(settings.sortOrder))
+
+    /** 撮影した名刺の読み取り中の枚数 */
+    val processing = MutableStateFlow(0)
+    val message = MutableStateFlow<String?>(null)
+
+    val visible: StateFlow<List<Card>> = combine(all, filter, sort) { cards, f, s -> apply(cards, f, s) }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    val tags: StateFlow<List<Pair<String, Int>>> = all.map { cards ->
+        cards.flatMap { it.tagList }.groupingBy { it }.eachCount().toList().sortedWith(compareByDescending<Pair<String, Int>> { it.second }.thenBy { it.first })
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    val companies: StateFlow<List<CompanyGroup>> = combine(all, filter) { cards, f ->
+        apply(cards, f.copy(company = null), SortOrder.MET_DESC)
+            .groupBy { Normalizer.forSearch(it.company).ifEmpty { "" } }
+            .map { (_, list) ->
+                val name = list.first().company.ifBlank { "（会社名なし）" }
+                CompanyGroup(name, list.firstOrNull { it.companyKana.isNotBlank() }?.companyKana ?: name, list)
+            }
+            .sortedWith(compareBy<CompanyGroup> { it.name == "（会社名なし）" }.thenBy { Normalizer.forSearch(stripCorp(it.sortKey)) })
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    val reviewCount: StateFlow<Int> = all.map { l -> l.count { it.needsReview } }.stateIn(viewModelScope, SharingStarted.Eagerly, 0)
+
+    fun setSort(s: SortOrder) { sort.value = s; settings.sortOrder = s.key }
+
+    private fun apply(cards: List<Card>, f: Filter, s: SortOrder): List<Card> {
+        val terms = Normalizer.queryTerms(f.query)
+        val companyKey = f.company?.let { Normalizer.forSearch(it) }
+        val list = cards.filter { c ->
+            (terms.isEmpty() || terms.all { c.searchText.contains(it) }) &&
+                (f.tag == null || f.tag in c.tagList) &&
+                (companyKey == null || Normalizer.forSearch(c.company) == companyKey) &&
+                (!f.reviewOnly || c.needsReview) &&
+                (!f.favoritesOnly || c.favorite)
+        }
+        return when (s) {
+            SortOrder.MET_DESC -> list.sortedWith(compareByDescending<Card> { it.metAt }.thenByDescending { it.id })
+            SortOrder.MET_ASC -> list.sortedWith(compareBy<Card> { it.metAt }.thenBy { it.id })
+            SortOrder.NAME -> list.sortedBy { Normalizer.forSearch(it.sortName) }
+            SortOrder.COMPANY -> list.sortedWith(compareBy<Card> { Normalizer.forSearch(stripCorp(it.sortCompany)) }.thenBy { Normalizer.forSearch(it.sortName) })
+            SortOrder.UPDATED -> list.sortedByDescending { it.updatedAt }
+        }
+    }
+
+    /** 撮影・選んだ画像を名刺として登録する（1枚＝1人）。登録した ID を返す */
+    fun addFromImages(uris: List<Uri>, onDone: (List<Long>) -> Unit) {
+        if (uris.isEmpty()) return
+        processing.value += uris.size
+        viewModelScope.launch {
+            val ids = mutableListOf<Long>()
+            for (uri in uris) {
+                try {
+                    val id = withContext(Dispatchers.IO) {
+                        val name = repo.images.importFrom(uri) ?: return@withContext null
+                        val result = runCatching { ocr.recognize(repo.images.file(name)) }.getOrNull()
+                        val p = CardParser.parse(result?.lines.orEmpty())
+                        repo.add(Card(
+                            name = p.name, nameKana = p.nameKana, company = p.company, department = p.department,
+                            title = p.title, postalCode = p.postalCode, address = p.address, phone = p.phone,
+                            mobile = p.mobile, fax = p.fax, email = p.email, url = p.url, other = p.other,
+                            frontImage = name, ocrText = result?.fullText.orEmpty(), needsReview = true,
+                        ))
+                    }
+                    if (id != null) ids += id else message.value = "画像を読み込めませんでした"
+                } finally {
+                    processing.value -= 1
+                }
+            }
+            onDone(ids)
+        }
+    }
+
+    /** 裏面の画像を足す（裏面の文字も検索できるようにする） */
+    fun setBackImage(card: Card, uri: Uri) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val name = repo.images.importFrom(uri) ?: return@launch
+            val text = runCatching { ocr.recognize(repo.images.file(name)).fullText }.getOrDefault("")
+            repo.images.delete(card.backImage)
+            repo.save(card.copy(backImage = name, ocrText = listOf(card.ocrText.substringBefore(BACK_MARK), text).filter { it.isNotBlank() }.joinToString(BACK_MARK)))
+        }
+    }
+
+    fun replaceFrontImage(card: Card, uri: Uri) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val name = repo.images.importFrom(uri) ?: return@launch
+            repo.images.delete(card.frontImage)
+            repo.save(card.copy(frontImage = name))
+        }
+    }
+
+    fun rotate(card: Card, back: Boolean) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val old = (if (back) card.backImage else card.frontImage) ?: return@launch
+            val new = repo.images.rotateFile(old, 90) ?: return@launch
+            repo.save(if (back) card.copy(backImage = new) else card.copy(frontImage = new))
+        }
+    }
+
+    fun removeBackImage(card: Card) {
+        viewModelScope.launch(Dispatchers.IO) {
+            repo.images.delete(card.backImage)
+            repo.save(card.copy(backImage = null, ocrText = card.ocrText.substringBefore(BACK_MARK)))
+        }
+    }
+
+    /** 表面の文字をもう一度読み取る（読み取った文字の一覧を返す） */
+    suspend fun ocrLines(card: Card): List<String> = withContext(Dispatchers.IO) {
+        val f = card.frontImage?.let { repo.images.file(it) }
+        val front = if (f != null && f.exists()) runCatching { ocr.recognize(f).lines.map { CardParser.normalize(it.text) } }.getOrDefault(emptyList()) else emptyList()
+        val b = card.backImage?.let { repo.images.file(it) }
+        val back = if (b != null && b.exists()) runCatching { ocr.recognize(b).lines.map { CardParser.normalize(it.text) } }.getOrDefault(emptyList()) else emptyList()
+        (front + back).filter { it.isNotBlank() }
+    }
+
+    fun save(card: Card, onDone: () -> Unit = {}) {
+        viewModelScope.launch { repo.save(card); onDone() }
+    }
+
+    fun toggleFavorite(card: Card) = save(card.copy(favorite = !card.favorite))
+
+    fun delete(card: Card, onDone: () -> Unit = {}) {
+        viewModelScope.launch { repo.delete(card); onDone() }
+    }
+
+    suspend fun duplicateOf(card: Card): Card? = repo.findDuplicate(card, all.value)
+
+    companion object {
+        const val BACK_MARK = "\n--- 裏面 ---\n"
+        /** 会社名の並び替えでは「株式会社」などを除く */
+        fun stripCorp(s: String): String =
+            s.replace(Regex("""株式会社|有限会社|合同会社|一般社団法人|公益社団法人|一般財団法人|公益財団法人|\(株\)|（株）|㈱|\(有\)|㈲"""), "").trim()
+    }
+}

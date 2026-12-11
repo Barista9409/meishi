@@ -1,0 +1,68 @@
+# 名刺（meishi）
+
+個人用の Android 名刺管理アプリ。名刺を撮るだけで文字を読み取って登録し、名刺の画像と一緒に端末の中だけに保存する。
+クラウドの名刺管理サービス（Wantedly People）の代わりとして作った。
+
+## できること
+- **撮影して登録**：カメラで名刺を撮ると、枠を見つけて切り抜き・傾きを直し、文字を読み取って項目（氏名・よみ・会社・部署・役職・郵便番号・住所・電話・携帯・FAX・メール・URL）に分ける。続けて何枚でも撮れる（1枚＝1人）。写真からも登録できる
+- **確認・修正**：読み取った名刺は「要確認」になる。編集画面で、読み取った文字をタップして好きな項目に入れられる。同じ人の名刺がすでにあれば知らせる
+- **裏面**：裏面の画像も保存でき、裏面の文字も検索の対象になる
+- **検索**：名前・よみ・会社・部署・役職・電話（ハイフンなしでも）・メール・住所・メモ・タグ・名刺に書かれた文字すべてから探せる。ひらがな／カタカナ、全角／半角、大文字／小文字の違いは区別しない。空白で区切ると「すべて含む」で絞り込む
+- **並び替え・絞り込み**：交換日（新しい順・古い順）、名前順（五十音の見出し）、会社名順、更新順。タグ・お気に入り・要確認・会社で絞り込み。「会社」タブで会社ごとの一覧
+- **詳細画面**：電話・メール・地図・ブラウザを開く、長押しでコピー、端末の連絡先に追加（連絡先アプリの登録画面を開くだけ。権限は持たない）
+- **取り込み**：Wantedly People などから書き出した CSV（UTF-8 / Shift_JIS を自動判定。列は見出しから推測し、画面で直せる）、CSV と名刺画像をまとめた zip、vCard（.vcf）
+- **書き出し**：画像つきバックアップ（zip）と CSV。機種変更のときはバックアップを新しい端末で復元する
+- **アプリ内更新**：1日ごとに新しい版を確認して通知。アプリの中でダウンロード → SHA-256・パッケージ名・署名を確かめてインストール
+- **セキュリティ**：起動時のロック（指紋・顔・画面ロック）、スクリーンショット禁止（どちらも設定で入／切）
+
+## データの扱い
+- 名刺のデータ（Room の DB）と画像は、アプリ専用の領域（`filesDir/cards/`）だけに置く。ほかのアプリからは見えない
+- Google のクラウドバックアップ・機種変更時の自動転送の対象から外している（`allowBackup=false`、`data_extraction_rules.xml`）
+- 文字認識は ML Kit の日本語モデルをアプリに同梱して端末内で行う（通信しない）。撮影画面（Document Scanner）は Google Play 開発者サービスの機能で、画像の処理は端末内
+- 通信するのは、アップデートの確認（`update.json`）と APK のダウンロードだけ（取り込みで「画像の URL からダウンロードする」を選んだときを除く）
+- このリポジトリは公開。名刺のデータ・個人情報はコード・テスト・コミットに入れない（テストは「見本 太郎」などのダミー）
+
+## 構成
+| 場所 | 中身 |
+|---|---|
+| `app/src/main/java/.../data` | 名刺のデータ（Room）、画像の保存、検索用の文字のそろえ方 |
+| `app/src/main/java/.../ocr` | 文字認識（ML Kit）と、読み取った文字を項目に分ける `CardParser` |
+| `app/src/main/java/.../importer` | CSV・vCard の取り込み、列の推測 |
+| `app/src/main/java/.../backup` | バックアップ（zip）と CSV の書き出し・復元 |
+| `app/src/main/java/.../update` | アプリ内更新（確認・ダウンロード・検証・インストール、1日ごとの確認） |
+| `app/src/main/java/.../ui` | 画面（一覧・詳細・編集・設定・取り込み） |
+
+- パッケージ名：`io.github.barista9409.meishi`（デバッグ版は `.debug` 付き）
+- minSdk 26 / targetSdk 35。Kotlin・Jetpack Compose・Material 3
+
+## ビルド
+```
+./gradlew testDebugUnitTest      # 単体テスト
+./gradlew assembleDebug          # デバッグ版
+./gradlew assembleRelease        # リリース版（署名には signing.properties か環境変数が必要）
+```
+手元で署名するときは、リポジトリ直下に `signing.properties`（git には入れない）を置く：
+```
+storeFile=/path/to/meishi-release.jks
+storePassword=...
+keyAlias=meishi
+keyPassword=...
+```
+
+## リリース（アプリ内更新の配布）
+1. GitHub Actions の **Release** を手動実行する（Run workflow）。入力は `version`（例 `0.2.0`、空なら `VERSION` ファイル）と `notes`（変更点）
+2. 単体テスト → 署名付き APK → 署名鍵の指紋を確認 → Release `v<版>` を作る
+   - 置かれるファイル：`meishi-<版>.apk`、`meishi-<版>.apk.sha256`、`meishi.apk`（いつも同じ名前）、`update.json`
+3. アプリは `https://github.com/Barista9409/meishi/releases/latest/download/update.json` を見て、新しい版を知らせる
+- versionCode は「主×10000＋副×100＋修正」（副・修正は 99 まで）。前回より大きくないと止まる
+- 必要な Secrets：`KEYSTORE_BASE64`、`KEYSTORE_PASSWORD`、`KEY_ALIAS`、`KEY_PASSWORD`。Release の作成は `GITHUB_TOKEN` で行う（個人用トークンは不要）
+
+## ライブラリ
+| 名前 | 用途 | ライセンス |
+|---|---|---|
+| AndroidX（Compose、Material3、Room、WorkManager、Navigation、Biometric、ExifInterface） | アプリの部品 | Apache-2.0 |
+| Kotlin、kotlinx.coroutines | 言語・非同期処理 | Apache-2.0 |
+| Coil | 画像の表示 | Apache-2.0 |
+| ML Kit Text Recognition v2（日本語、同梱モデル） | 文字認識 | ML Kit 利用規約 |
+| ML Kit Document Scanner（Google Play 開発者サービス） | 名刺の撮影・切り抜き | ML Kit 利用規約 |
+| JUnit 4、org.json | 単体テスト | EPL-1.0 / パブリックドメイン |
