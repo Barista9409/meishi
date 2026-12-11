@@ -133,5 +133,5 @@ fun WantedlyScreen(onBack: () -> Unit) {
     }
 }
 
-private const val START_URL = "https://people.wantedly.com/"
+private const val START_URL = "https://people.wantedly.com/login"
 private const val DESKTOP_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
