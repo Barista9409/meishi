@@ -213,4 +213,28 @@ class CardParserTest {
         assertEquals("見本 一郎", r.name)
         assertEquals("助教", r.title)
     }
+
+    /** 縦書きの氏名が「見」「本一」「郎」のように切れ切れに返ってきても、1つにつなげる */
+    @Test fun verticalNameInPieces() {
+        val r = CardParser.parse(listOf(
+            OcrLine("国立大学法人", 190, 150, 760, 30),
+            OcrLine("見本工業大学", 220, 150, 715, 30),
+            OcrLine("助教", 55, 40, 500, 28),
+            OcrLine("見", 75, 60, 382, 72),
+            OcrLine("本一", 180, 165, 380, 75),
+            OcrLine("郎", 74, 375, 381, 73),
+            OcrLine("ひとづくり ものづくり 未来づくり", 420, 40, 190, 25),
+            OcrLine("活きた教育 活きた研究", 280, 160, 95, 25),
+        ))
+        assertEquals("見本 一郎", r.name)
+        assertEquals("助教", r.title)
+        assertEquals("国立大学法人 見本工業大学", r.company)
+    }
+
+    /** 横書きの名刺の行は、上下に並んでいてもつなげない */
+    @Test fun horizontalLinesAreNotMerged() {
+        val r = CardParser.parse(lines("見本 太郎" to 40, "株式会社サンプル" to 20, "営業部" to 15))
+        assertEquals("見本 太郎", r.name)
+        assertEquals("営業部", r.department)
+    }
 }

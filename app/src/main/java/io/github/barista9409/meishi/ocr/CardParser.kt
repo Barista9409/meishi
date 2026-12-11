@@ -111,9 +111,47 @@ object CardParser {
     private val LATIN_NAME = Regex("""^[A-Z][a-zA-Z'\-]+(?:\s[A-Z][a-zA-Z'\-.]*){1,3}$""")
     private val LABEL_ONLY = Regex("""(?i)^(?:tel|fax|e-?mail|mail|url|web|mobile|携帯|電話|住所|〒)[\s:：.]*$""")
 
+    private val LEGAL_FORM_ONLY = Regex("""^(?:国立大学|公立大学|学校|医療|社会福祉|独立行政|地方独立行政|一般社団|公益社団|一般財団|公益財団|特定非営利活動|宗教|社会医療)法人$""")
+    private val INSTITUTION = Regex("""(?:大学|大学校|学校|学園|学院|病院|医院|クリニック|機構|協会|財団|センター|研究所|研究機構|会)$""")
+
+    /**
+     * 縦書きの名刺で、1つの列が「後」「藤富」「朗」のように切れ切れに返ってくることがある。
+     * 横の位置と文字の大きさがそろっていて、上下にすぐ続く短い漢字・かなの切れ端を、上から順に1つの行につなげる
+     */
+    fun mergeVerticalPieces(lines: List<OcrLine>): List<OcrLine> {
+        val short = Regex("""^[\p{IsHan}\p{IsHiragana}\p{IsKatakana}ー々]{1,3}$""")
+        val list = lines.toMutableList()
+        var merged = true
+        while (merged) {
+            merged = false
+            loop@ for (i in list.indices) for (j in list.indices) {
+                if (i == j) continue
+                val a = list[i]; val b = list[j]  // a が上、b が下
+                val ta = a.text.replace(" ", ""); val tb = b.text.replace(" ", "")
+                if (!short.matches(ta) && !(a.height > a.width * 1.8 && ta.length <= 8)) continue
+                if (!short.matches(tb)) continue
+                if (a.width <= 0 || b.width <= 0 || a.height <= 0 || b.height <= 0) continue
+                val sa = minOf(a.width, a.height); val sb = minOf(b.width, b.height)
+                if (kotlin.math.abs(sa - sb) > maxOf(sa, sb) * 0.35) continue
+                val ca = a.left + a.width / 2.0; val cb = b.left + b.width / 2.0
+                if (kotlin.math.abs(ca - cb) > maxOf(sa, sb) * 0.4) continue
+                val gap = b.top - (a.top + a.height)
+                if (gap < -sa * 0.3 || gap > maxOf(sa, sb) * 1.2) continue
+                // 横書きの行（横に長い）どうしはつなげない
+                if (a.width > a.height * 1.5 || b.width > b.height * 1.5) continue
+                val left = minOf(a.left, b.left); val right = maxOf(a.left + a.width, b.left + b.width)
+                val joined = OcrLine(ta + tb, b.top + b.height - a.top, a.top, left, right - left)
+                list[i] = joined; list.removeAt(j)
+                merged = true
+                break@loop
+            }
+        }
+        return list
+    }
+
     fun parse(lines: List<OcrLine>): ParsedCard {
         // 縦書きの行（縦に長い）は、文字の大きさが行の幅になる。高さと幅を入れ替えて横書きと同じに扱う
-        val items = lines.map { l ->
+        val items = mergeVerticalPieces(lines.map { it.copy(text = normalize(it.text)) }).map { l ->
             val t = normalize(l.text)
             val vertical = l.width > 0 && l.height > l.width * 1.8 && t.replace(" ", "").length >= 2
             if (vertical) l.copy(text = t, height = l.width, width = l.height) else l.copy(text = t)
@@ -222,7 +260,15 @@ object CardParser {
                 if (s > bestScore) { bestScore = s; best = i }
             }
             if (best >= 0) {
-                val (c, b) = splitBranch(fixLatinLookalikes(rest[best].trim()))
+                var text = rest[best].trim()
+                // 「国立大学法人」「学校法人」のように法人の種類だけの行なら、すぐ隣の「○○大学」などをつなげる
+                if (LEGAL_FORM_ONLY.matches(text)) {
+                    val b0 = items[best]
+                    val near = rest.indices.filter { it != best && rest[it].isNotBlank() && INSTITUTION.containsMatchIn(rest[it].trim()) }
+                        .minByOrNull { kotlin.math.abs(items[it].top - b0.top) + kotlin.math.abs(items[it].left - b0.left) }
+                    if (near != null) { text = "$text ${rest[near].trim()}"; rest[near] = ""; used[near] = true }
+                }
+                val (c, b) = splitBranch(fixLatinLookalikes(text))
                 company = c
                 branch = b
                 rest[best] = ""
