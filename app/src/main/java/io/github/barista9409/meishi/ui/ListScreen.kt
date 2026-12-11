@@ -100,6 +100,11 @@ fun ListScreen(
     var sortMenu by remember { mutableStateOf(false) }
     val snackbar = remember { SnackbarHostState() }
 
+    // 要確認がなくなったら、要確認だけの絞り込みを自動で外す（何もないように見えないように）
+    LaunchedEffect(reviewCount) {
+        if (reviewCount == 0 && filter.reviewOnly) vm.filter.value = filter.copy(reviewOnly = false)
+    }
+
     LaunchedEffect(message) {
         message?.let { snackbar.showSnackbar(it); vm.message.value = null }
     }
@@ -204,7 +209,7 @@ fun ListScreen(
 
             when {
                 all.isEmpty() && processing == 0 -> EmptyState(onScan = scanner.scan, onSettings = onSettings)
-                tab == 0 -> CardList(cards, sort, filter, onOpen)
+                tab == 0 -> CardList(cards, sort, filter, all.size, onClear = { vm.filter.value = Filter() }, onOpen)
                 else -> CompanyList(companies) { name -> vm.filter.value = filter.copy(company = name); tab = 0 }
             }
         }
@@ -213,10 +218,14 @@ fun ListScreen(
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun CardList(cards: List<Card>, sort: SortOrder, filter: Filter, onOpen: (Long) -> Unit) {
+private fun CardList(cards: List<Card>, sort: SortOrder, filter: Filter, total: Int, onClear: () -> Unit, onOpen: (Long) -> Unit) {
     if (cards.isEmpty()) {
-        Box(Modifier.fillMaxSize().padding(32.dp), contentAlignment = Alignment.TopCenter) {
-            Text(if (filter.active) "見つかりませんでした" else "名刺がありません", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Column(Modifier.fillMaxSize().padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(if (filter.active) "絞り込みに合う名刺はありません" else "名刺がありません", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (filter.active) {
+                Text("（名刺は全部で $total 枚あります）", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                TextButton(onClick = onClear) { Text("絞り込みを外して全部を見る") }
+            }
         }
         return
     }
