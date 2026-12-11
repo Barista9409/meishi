@@ -128,6 +128,45 @@ fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit, onImport: () -> Unit, 
         }
     }
 
+    // 自動バックアップ（保存先を選ぶ。Google ドライブのフォルダなど）
+    var backupUri by remember { mutableStateOf(settings.autoBackupUri) }
+    var backupDaily by remember { mutableStateOf(settings.autoBackupDaily) }
+    var backupResult by remember { mutableStateOf(settings.lastAutoBackupResult) }
+    fun backupNow() {
+        busy = "バックアップ中…"
+        scope.launch {
+            withContext(Dispatchers.IO) { io.github.barista9409.meishi.backup.BackupWorker.run(ctx) }
+            backupResult = settings.lastAutoBackupResult
+            busy = null
+        }
+    }
+    val pickBackupTarget = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
+        uri ?: return@rememberLauncherForActivityResult
+        // 前の保存先の権限は手放す
+        settings.autoBackupUri.takeIf { it.isNotEmpty() }?.let { old ->
+            runCatching { ctx.contentResolver.releasePersistableUriPermission(android.net.Uri.parse(old), android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION) }
+        }
+        val kept = runCatching {
+            ctx.contentResolver.takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+        }.isSuccess
+        if (!kept) { dialog = "この保存先は、あとから書き込む許可をもらえませんでした。別の場所を選んでください"; return@rememberLauncherForActivityResult }
+        settings.autoBackupUri = uri.toString(); backupUri = uri.toString()
+        io.github.barista9409.meishi.backup.BackupWorker.schedule(ctx)
+        backupNow()
+    }
+    val backupPlace = remember(backupUri) {
+        backupUri.takeIf { it.isNotEmpty() }?.let { u ->
+            val uri = android.net.Uri.parse(u)
+            val name = runCatching { ctx.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c -> if (c.moveToFirst()) c.getString(0) else null } }.getOrNull()
+            val app = when {
+                uri.authority?.contains("google.android.apps.docs") == true -> "Google ドライブ"
+                uri.authority?.contains("externalstorage") == true -> "端末"
+                else -> uri.authority.orEmpty()
+            }
+            "$app：${name ?: "meishi-backup.zip"}"
+        }
+    }
+
     LaunchedEffect(Unit) { if (pending != null) updateStatus = "新しい版 ${pending!!.versionName} があります" }
     val today = SimpleDateFormat("yyyyMMdd", Locale.JAPAN).format(Date())
 
@@ -161,6 +200,27 @@ fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit, onImport: () -> Unit, 
             ClickRow("Wantedly People から移す", "アプリの中で Wantedly（Web 版）にログインして調べる（スマホだけでできます）", onWantedly)
             ClickRow("ほかのサービスから取り込む", "Wantedly People などの CSV、vCard（.vcf）、CSV と画像の zip", onImport)
             ClickRow("バックアップから復元", "このアプリで保存したバックアップ（zip）") { restore.launch(arrayOf("application/zip", "application/octet-stream", "*/*")) }
+
+            Section("バックアップ")
+            ClickRow(
+                if (backupPlace == null) "自動バックアップの保存先を選ぶ" else "保存先を変える",
+                backupPlace?.let { "今の保存先 → $it" }
+                    ?: "画像つきの zip を、選んだ場所へ1日1回上書きで保存します。保存の画面で左上のメニューから「ドライブ」を選び、フォルダを開いて保存してください",
+            ) { pickBackupTarget.launch("meishi-backup.zip") }
+            if (backupPlace != null) {
+                SwitchRow("毎日自動でバックアップする", "電池が少ないときは待ちます", backupDaily) {
+                    backupDaily = it; settings.autoBackupDaily = it; io.github.barista9409.meishi.backup.BackupWorker.schedule(ctx)
+                }
+                ClickRow("今すぐバックアップ", backupResult.ifEmpty { null }) { backupNow() }
+            }
+            ClickRow(
+                "Android の標準バックアップ",
+                "名刺の文字の情報と設定を、Google アカウントへ自動で控えます（画像は大きすぎるため入りません。画像は上の自動バックアップで控えます）。" +
+                    "機種変更でデータを移すときは画像も移ります。端末の設定の「Google → バックアップ」でオンにしてください",
+            ) {
+                val tries = listOf(android.content.Intent("android.settings.BACKUP_AND_RESET_SETTINGS"), android.content.Intent(android.provider.Settings.ACTION_PRIVACY_SETTINGS), android.content.Intent(android.provider.Settings.ACTION_SETTINGS))
+                tries.firstOrNull { runCatching { ctx.startActivity(it) }.isSuccess }
+            }
 
             Section("書き出し（機種変更・控え）")
             ClickRow("バックアップを保存", "画像つき zip。機種変更のときはこれを新しい端末で復元します") { exportZip.launch("meishi-backup-$today.zip") }

@@ -8,5 +8,6 @@ class MeishiApp : Application() {
         super.onCreate()
         UpdateWorker.createChannel(this)
         UpdateWorker.schedule(this)
+        io.github.barista9409.meishi.backup.BackupWorker.schedule(this)
     }
 }

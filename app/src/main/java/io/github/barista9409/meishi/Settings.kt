@@ -31,4 +31,18 @@ class Settings(context: Context) {
     var sortOrder: String
         get() = p.getString("sort", "met_desc").orEmpty()
         set(v) = p.edit { putString("sort", v) }
+
+    /** 自動バックアップの保存先（選んだファイルの URI。Google ドライブのフォルダなど） */
+    var autoBackupUri: String
+        get() = p.getString("auto_backup_uri", "").orEmpty()
+        set(v) = p.edit { putString("auto_backup_uri", v) }
+    var autoBackupDaily: Boolean
+        get() = p.getBoolean("auto_backup_daily", true)
+        set(v) = p.edit { putBoolean("auto_backup_daily", v) }
+    var lastAutoBackup: Long
+        get() = p.getLong("last_auto_backup", 0)
+        set(v) = p.edit { putLong("last_auto_backup", v) }
+    var lastAutoBackupResult: String
+        get() = p.getString("last_auto_backup_result", "").orEmpty()
+        set(v) = p.edit { putString("last_auto_backup_result", v) }
 }

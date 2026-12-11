@@ -20,8 +20,29 @@ class Backup(private val context: Context, private val repo: CardRepository) {
     data class RestoreResult(val added: Int, val skipped: Int)
 
     suspend fun exportZip(uri: Uri): Int {
+        var n = 0
+        context.contentResolver.openOutputStream(uri)?.use { os -> n = writeZip(os) } ?: error("保存先を開けませんでした")
+        return n
+    }
+
+    /**
+     * 決まった保存先（Google ドライブなど）のファイルを上書きする。
+     * 書きかけで壊れないよう、いったん端末の中に作ってから写す
+     */
+    suspend fun exportZipReplacing(uri: Uri): Int {
+        val tmp = java.io.File(context.cacheDir, "backup-tmp.zip")
+        try {
+            val n = tmp.outputStream().use { writeZip(it) }
+            val os = runCatching { context.contentResolver.openOutputStream(uri, "wt") }.getOrNull()
+                ?: context.contentResolver.openOutputStream(uri, "w") ?: error("保存先を開けませんでした")
+            os.use { out -> tmp.inputStream().use { it.copyTo(out) } }
+            return n
+        } finally { tmp.delete() }
+    }
+
+    private suspend fun writeZip(os: java.io.OutputStream): Int {
         val cards = repo.getAll()
-        context.contentResolver.openOutputStream(uri)?.use { os ->
+        run {
             ZipOutputStream(os).use { zip ->
                 val arr = JSONArray()
                 cards.forEach { arr.put(toJson(it)) }
@@ -37,11 +58,14 @@ class Backup(private val context: Context, private val repo: CardRepository) {
                     }
                 }
             }
-        } ?: error("保存先を開けませんでした")
+        }
         return cards.size
     }
 
-    /** バックアップ zip を読み込む。同じ名刺（uid が同じ）はとばす */
+    /**
+     * バックアップ zip を読み込む。同じ名刺（uid が同じ）はとばす。
+     * 画像は、端末にないものだけ置く（Android の標準バックアップで文字だけ戻ったときも、これで画像がそろう）
+     */
     suspend fun restoreZip(uri: Uri): RestoreResult {
         var json: String? = null
         val imageMap = mutableMapOf<String, String>() // zip 内の名前 → 保存した名前
