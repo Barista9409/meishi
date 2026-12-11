@@ -187,6 +187,15 @@ fun ListScreen(
                 Tab(tab == 0, onClick = { tab = 0 }, text = { Text("名刺 ${cards.size}") })
                 Tab(tab == 1, onClick = { tab = 1 }, text = { Text("会社 ${companies.size}") })
             }
+            // 今の並び順（押すと選べる）
+            if (tab == 0) {
+                Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("${cards.size} 人", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+                    TextButton(onClick = { sortMenu = true }) {
+                        Icon(Icons.AutoMirrored.Filled.Sort, null, Modifier.size(18.dp)); Spacer(Modifier.width(4.dp)); Text(sort.label)
+                    }
+                }
+            }
 
             if (pendingUpdate != null) {
                 Surface(color = MaterialTheme.colorScheme.tertiaryContainer, modifier = Modifier.fillMaxWidth().clickable(onClick = onUpdate)) {
@@ -246,10 +255,13 @@ private fun CardList(cards: List<Card>, sort: SortOrder, filter: Filter, total: 
     }
 }
 
+private fun dayLabel(t: Long): String = Calendar.getInstance().apply { timeInMillis = t }.let {
+    "%d/%02d/%02d".format(it.get(Calendar.YEAR), it.get(Calendar.MONTH) + 1, it.get(Calendar.DAY_OF_MONTH))
+}
+
 private fun headerOf(c: Card, sort: SortOrder): String = when (sort) {
-    SortOrder.MET_DESC, SortOrder.MET_ASC -> Calendar.getInstance().apply { timeInMillis = c.metAt }.let {
-        "%d/%02d/%02d".format(it.get(Calendar.YEAR), it.get(Calendar.MONTH) + 1, it.get(Calendar.DAY_OF_MONTH))
-    }
+    SortOrder.MET_DESC, SortOrder.MET_ASC -> dayLabel(c.metAt)
+    SortOrder.ADDED -> dayLabel(c.createdAt)
     SortOrder.NAME -> Normalizer.indexLabel(c.sortName)
     SortOrder.COMPANY -> c.company.ifBlank { "（会社名なし）" }
     SortOrder.UPDATED -> ""

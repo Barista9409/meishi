@@ -23,6 +23,7 @@ import kotlinx.coroutines.withContext
 enum class SortOrder(val key: String, val label: String) {
     MET_DESC("met_desc", "交換日が新しい順"),
     MET_ASC("met_asc", "交換日が古い順"),
+    ADDED("added", "追加した順"),
     NAME("name", "名前順"),
     COMPANY("company", "会社名順"),
     UPDATED("updated", "更新が新しい順");
@@ -91,6 +92,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             SortOrder.MET_ASC -> list.sortedWith(compareBy<Card> { it.metAt }.thenBy { it.id })
             SortOrder.NAME -> list.sortedBy { Normalizer.forSearch(it.sortName) }
             SortOrder.COMPANY -> list.sortedWith(compareBy<Card> { Normalizer.forSearch(stripCorp(it.sortCompany)) }.thenBy { Normalizer.forSearch(it.sortName) })
+            SortOrder.ADDED -> list.sortedWith(compareByDescending<Card> { it.createdAt }.thenByDescending { it.id })
             SortOrder.UPDATED -> list.sortedByDescending { it.updatedAt }
         }
     }
