@@ -70,7 +70,7 @@ object CardParser {
         "取締役", "執行役員", "上席執行役員", "常務執行役員", "専務執行役員", "執行役", "代表執行役", "監査役",
         "会長", "社長", "副社長", "専務", "常務", "理事長", "副理事長", "理事", "院長", "副院長", "所長", "副所長",
         "支店長", "支社長", "工場長", "本部長", "副本部長", "事業部長", "部長", "副部長", "部長代理", "次長",
-        "室長", "課長", "課長代理", "副課長", "係長", "主任", "主査", "主幹", "参事", "副参事", "班長", "店長", "副店長",
+        "室長", "担当部長", "担当課長", "担当次長", "担当係長", "課長", "課長代理", "副課長", "係長", "主任", "主査", "主幹", "参事", "副参事", "班長", "店長", "副店長",
         "マネージャー", "マネジャー", "シニアマネージャー", "ゼネラルマネージャー", "リーダー", "チーフ", "ディレクター",
         "プロデューサー", "エンジニア", "デザイナー", "コンサルタント", "アナリスト", "スペシャリスト", "アドバイザー",
         "教授", "准教授", "助教", "講師", "研究員", "主任研究員", "上席研究員", "弁護士", "弁理士", "税理士",
@@ -199,6 +199,14 @@ object CardParser {
             }
         }
 
+        // 文字の高さの中央値（ふつうの文字の大きさ）と、名刺全体の範囲
+        val medianHeight = items.map { it.height }.filter { it > 0 }.sorted().let { if (it.isEmpty()) 0 else it[it.size / 2] }
+        val maxHeight = items.maxOfOrNull { it.height } ?: 0
+        val cardLeft = items.minOfOrNull { it.left } ?: 0
+        val cardRight = items.maxOfOrNull { it.left + it.width } ?: 0
+        val cardTop = items.minOfOrNull { it.top } ?: 0
+        val cardBottom = items.maxOfOrNull { it.top + it.height } ?: 0
+
         // 役職と部署
         val titles = mutableListOf<String>()
         val depts = mutableListOf<String>()
@@ -206,16 +214,23 @@ object CardParser {
             var line = rest[i]
             if (line.isBlank()) continue
             var foundTitle = false
+            var glued = false
             for (t in TITLES) {
                 val idx = indexOfWord(line, t)
                 if (idx >= 0) {
                     val end = titleEnd(line, idx + t.length)
-                    titles += line.substring(idx, end).trim()
                     var before = line.substring(0, idx)
+                    var titleText = line.substring(idx, end).trim()
+                    // 「技術戦略担当課長」のように前の言葉にくっついた「担当〇〇」は、「担当」までを部署にする
+                    if (t.startsWith("担当") && before.isNotEmpty() && !before.last().isWhitespace()) {
+                        before += "担当"; titleText = titleText.removePrefix("担当")
+                    }
+                    titles += titleText
                     // 「DX推進課長」→ 部署「DX推進課」＋役職「課長」（「〇〇担当課長」は「〇〇担当」＋「課長」）
                     val unit = t.removeSuffix("長")
                     if (t.endsWith("長") && unit in GLUED_UNITS && before.isNotEmpty() && !before.last().isWhitespace() && !before.endsWith("担当")) {
                         before += unit
+                        glued = true
                     }
                     line = (before + " " + line.substring(end)).replace(Regex("\\s+"), " ").trim()
                     foundTitle = true
@@ -223,14 +238,16 @@ object CardParser {
                 }
             }
             // 役職のある行の残りは部署（「開発戦略課技術戦略担当」のように部・課で終わらないものも）
-            if (foundTitle && line.isNotEmpty() && !(isNameLike(line) && (line.contains(' ') || line.length <= 5)) && line.replace("兼", "").trim(' ', ',', '、', '/').length >= 2) {
+            val personLike = !glued && !line.contains("兼") && isNameLike(line) && (line.contains(' ') || line.length <= 5)
+            if (foundTitle && line.isNotEmpty() && !personLike && line.replace("兼", "").trim(' ', ',', '、', '/').length >= 2) {
                 depts += line.trim(' ', ',', '、', '/')
                 rest[i] = ""
                 continue
             }
             val d = DEPT_SUFFIX.findAll(line).toList()
-            // 「阿部 一郎」のような名前（部で終わる姓）は部署にしない
-            val nameWithBu = d.isNotEmpty() && isNameLike(line) && line.contains(' ') && d.last().range.last + 1 < line.length
+            // 「阿部 一郎」のような名前（部で終わる姓）は部署にしない。ふつうの文字よりずっと大きい文字（名前）も部署にしない
+            val big = items[i].height > 0 && medianHeight > 0 && items[i].height >= medianHeight * 1.6
+            val nameWithBu = d.isNotEmpty() && ((isNameLike(line) && line.contains(' ') && d.last().range.last + 1 < line.length) || (big && SHORT_CJK.matches(line.replace(" ", ""))))
             if (d.isNotEmpty() && !nameWithBu) {
                 val first = d.first().range.first
                 val last = d.last().range.last + 1
@@ -248,7 +265,7 @@ object CardParser {
         var kanaGroups = emptyList<String>()
         var kanaBox: OcrLine? = null
         run {
-            val kanaIdx = rest.indices.filter { val t = rest[it].trim(); t.length in 2..20 && KANA_ONLY.matches(t) }
+            val kanaIdx = rest.indices.filter { val t = rest[it].trim(); t.length in 2..20 && KANA_ONLY.matches(t) && t !in KANA_LABELS }
             for (i in kanaIdx) {
                 if (rest[i].isBlank()) continue
                 val a = items[i]
@@ -277,6 +294,14 @@ object CardParser {
                 val k = kanaBox
                 if (k != null && it0.height > 0 && it0.top > k.top && it0.top - (k.top + k.height) < it0.height * 1.5) score += 1000
                 if (NOT_NAME_WORDS.any { t.contains(it) }) score -= 2000
+                // 名刺でいちばん大きな字は、たいてい名前
+                if (maxHeight > 0 && it0.height >= maxHeight * 0.85) score += 300
+                // 真ん中に近いほど名前らしい
+                if (cardRight > cardLeft && cardBottom > cardTop && it0.width > 0) {
+                    val cx = (it0.left + it0.width / 2.0 - cardLeft) / (cardRight - cardLeft)
+                    val cy = (it0.top + it0.height / 2.0 - cardTop) / (cardBottom - cardTop)
+                    score += ((1.0 - kotlin.math.min(1.0, kotlin.math.hypot(cx - 0.5, cy - 0.5) * 2)) * 150).toInt()
+                }
                 if (score > bestScore) { bestScore = score; best = i; bestText = t }
             }
             if (best >= 0) {
@@ -301,11 +326,11 @@ object CardParser {
                     }
                 }
                 // 空白のない漢字の名前は、文字のすき間 → ふりがなの長さの割合 の順で姓と名に分ける
-                if (!name.contains(' ') && CJK_ONLY.matches(name) && name.length in 3..6) {
+                if (!name.contains(' ') && CJK_ONLY.matches(name) && (name.length in 3..6 || (name.length == 2 && kanaGroups.size == 2))) {
                     val nonSpace = normalize(items[best].text).count { !it.isWhitespace() }
                     val g = items[best].gaps
                     val gaps = if (g.size == nonSpace - 1 && g.size >= name.length - 1) g.takeLast(name.length - 1) else emptyList()
-                    val split = splitByGap(gaps) ?: if (kanaGroups.size == 2) {
+                    val split = splitByGap(gaps) ?: Surnames.prefixLength(name).takeIf { it > 0 && (name.length > 2 || kanaGroups.size == 2) } ?: if (kanaGroups.size == 2) {
                         val ratio = kanaGroups[0].length.toDouble() / (kanaGroups[0].length + kanaGroups[1].length)
                         Math.round(name.length * ratio).toInt().coerceIn(1, name.length - 1)
                     } else null
@@ -359,6 +384,7 @@ object CardParser {
             .replace(Regex("[ \\t]+"), " ")
             .trim()
 
+    private val KANA_LABELS = setOf("メール", "ファックス", "ファクス", "ケータイ", "ホームページ", "アドレス", "メールアドレス", "ウェブ", "サイト")
     private val PHONE_LABEL = Regex("""(?i)tel|fax|phone|mobile|電話|携帯|(?<![A-Za-z])[TFM]\s*[:：.]""")
     private val CJK_ONLY = Regex("""^[一-龥々〆ヵヶ]+$""")
     /** 名前に選ばない言葉（名刺の端に小さく書かれたものなど） */
@@ -481,10 +507,12 @@ object CardParser {
         val t = s.trim()
         if (t.length < 2) return 0
         var score = 0
-        if (listOf("株式会社", "(株)", "㈱", "有限会社", "合同会社", "法人").any { t.contains(it) }) score += 10
+        if (listOf("株式会社", "(株)", "㈱", "有限会社", "合同会社").any { t.contains(it) } || Regex("""(?:社団|財団|学校|医療|福祉|行政|NPO|活動|大学|研究開発)法人""").containsMatchIn(t)) score += 10
         else if (COMPANY_WORDS.any { t.contains(it) }) score += 6
         if (COMPANY_WORDS_EN.containsMatchIn(t)) score += 5
         if (score > 0 && DEPT_SUFFIX.containsMatchIn(t) && !t.contains("株式会社")) score -= 3
+        // 役職や「兼」がある行は会社名ではない（「株式会社」などがあるときを除く）
+        if (score in 1..9 && (t.contains("兼") || TITLES.any { it.length >= 2 && t.contains(it) })) score = 0
         return score
     }
 

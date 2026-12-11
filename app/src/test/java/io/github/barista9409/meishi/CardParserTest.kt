@@ -179,4 +179,24 @@ class CardParserTest {
         assertEquals("株式会社サンプル", r.company)
         assertEquals("大阪支店 営業部", r.department)
     }
+
+    @Test fun largestCenteredTextIsName() {
+        val r = CardParser.parse(listOf(
+            OcrLine("株式会社サンプル", 24, 40, 40, 300),
+            OcrLine("営業部 部長", 18, 120, 40, 160),
+            OcrLine("佐藤花子", 48, 250, 300, 200),
+            OcrLine("森林認証紙を使用しています", 10, 560, 40, 200),
+        ))
+        assertEquals("佐藤 花子", r.name)
+        assertEquals("部長", r.title)
+    }
+
+    @Test fun twoCharacterNameSplitByKana() {
+        val r = CardParser.parse(listOf(
+            OcrLine("もり まこと", 14, 200, 300, 120),
+            OcrLine("森誠", 44, 220, 300, 100),
+            OcrLine("株式会社サンプル", 20, 40, 40, 200),
+        ))
+        assertEquals("森 誠", r.name)
+    }
 }
