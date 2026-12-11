@@ -198,7 +198,7 @@ fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit, onImport: () -> Unit, 
 
             Section("取り込み")
             ClickRow("Wantedly People から取り込む", "アプリの中で Wantedly にログインし、全員の情報と名刺の画像を取り込みます（何度でも。足りない人だけ足します）", onWantedly)
-            ClickRow("Wantedly People のデータを削除", "Wantedly に残った名刺のデータを消します（準備中）", onWantedlyDelete)
+            ClickRow("Wantedly People のデータを削除", "このアプリに取り込み済みの人を Wantedly のつながりから消します", onWantedlyDelete)
             ClickRow("ほかのサービスから取り込む", "Wantedly People などの CSV、vCard（.vcf）、CSV と画像の zip", onImport)
             ClickRow("バックアップから復元", "このアプリで保存したバックアップ（zip）") { restore.launch(arrayOf("application/zip", "application/octet-stream", "*/*")) }
 

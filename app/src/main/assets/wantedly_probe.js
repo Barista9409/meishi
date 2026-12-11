@@ -129,6 +129,64 @@
     /** 取り出しの準備ができたか（人数・詳細の取り方・鍵） */
     status: () => { imgInfo(); return JSON.stringify({ ids: raw.ids.size - (raw.ids.has(raw.accountId) ? 1 : 0), detail: !!raw.detailUrl, token: !!raw.token, headers: !!raw.headers }); },
     /** 全員の詳細を1人ずつ取り、アプリ（MeishiBridge）へ渡す */
+    /** いま Wantedly に残っている人の ID を数え直す（前の記録は使わない） */
+    currentIds: async () => {
+      const got = new Set();
+      if (raw.diff) {
+        const base = (() => { try { return JSON.parse(raw.diff.body || '{}'); } catch (e) { return {}; } })();
+        const b = Object.assign({}, base, { fetched_user_ids: [], last_fetched_at: null, revision: null });
+        const r = await of(raw.diff.url, { method: 'POST', headers: raw.diff.headers, credentials: raw.diff.credentials, body: JSON.stringify(b) });
+        if (!r.ok) throw new Error('人数を数えられませんでした（HTTP ' + r.status + '）');
+        ((await r.json()).updated_user_ids || []).forEach(id => got.add(id));
+      }
+      if (raw.listUrl) {
+        let prevFirst = null;
+        for (let page = 1; page <= 100; page++) {
+          const u = new URL(raw.listUrl);
+          u.searchParams.delete('ids'); u.searchParams.set('page', page); u.searchParams.set('perPage', 100);
+          const r = await of(u.href, { headers: raw.headers || {}, credentials: raw.credentials });
+          const j = r.ok ? await r.json().catch(() => null) : null;
+          if (!Array.isArray(j) || !j.length || (j[0] && j[0].id === prevFirst)) break;
+          prevFirst = j[0] && j[0].id;
+          j.forEach(x => x && x.id && got.add(x.id));
+          if (j.length < 100) break;
+          await sleep(300);
+        }
+      }
+      if (!raw.diff && !raw.listUrl) throw new Error('名刺の一覧を開いてから押してください');
+      if (raw.accountId) got.delete(raw.accountId);
+      return [...got];
+    },
+    /** 残っている人の ID をアプリへ渡す */
+    listIds: async () => {
+      const B = window.MeishiBridge;
+      try { B.ids(JSON.stringify(await window.__wp.currentIds())); } catch (e) { B.error(String(e && e.message || e)); }
+    },
+    /**
+     * 渡された ID の人を Wantedly のつながりから消す（Web 版の「削除」と同じ問い合わせ：DELETE /api/friend_relations）。
+     * 終わったら数え直し、まだ残っている人数をアプリへ返す
+     */
+    deleteIds: async (ids) => {
+      const B = window.MeishiBridge;
+      try {
+        const h = raw.headers || {};
+        if (!h.Authorization && !h.authorization) throw new Error('ログインの鍵が見つかりません。名刺の一覧を開き直してください');
+        const origin = new URL((raw.diff && raw.diff.url) || raw.listUrl || 'https://m-api.wantedly.com').origin;
+        let ok = 0, ng = 0;
+        for (let i = 0; i < ids.length; i++) {
+          try {
+            const r = await of(origin + '/api/friend_relations', { method: 'DELETE', mode: 'cors', credentials: 'same-origin', headers: h, body: JSON.stringify({ friend_id: ids[i] }) });
+            if (r.ok) ok++; else { ng++; B.log('削除 ' + (i + 1) + ': HTTP ' + r.status); }
+          } catch (e) { ng++; B.log('削除 ' + (i + 1) + ': ' + e); }
+          B.deleteProgress(i + 1, ids.length, ok, ng);
+          await sleep(400);
+        }
+        await sleep(1500);
+        const left = await window.__wp.currentIds();
+        const still = ids.filter(x => left.includes(x)).length;
+        B.deleteEnd(ok, ng, left.length, still);
+      } catch (e) { B.error(String(e && e.message || e)); }
+    },
     exportAll: async () => {
       const B = window.MeishiBridge;
       try {

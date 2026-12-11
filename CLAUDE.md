@@ -5,5 +5,6 @@
 - 名刺のデータを外に送る機能（クラウド同期・共有・解析など）は足さない。通信はアプリ内更新だけ。本人が求めて足した例外は次のとおり（増やすときは本人に確かめる）
   - バックアップ：Android の標準バックアップ（Google アカウントへは文字の情報と設定だけ、画像は入れない）と、本人が選んだ保存先（Google ドライブなど）への自動バックアップ
   - Wantedly People からの移行（受け取るだけ）、取り込みで選んだときの画像 URL のダウンロード
+  - Wantedly People のデータ削除（本人のログインで、取り込み済みの人の削除の指示だけを送る）
 - 変更したら `./gradlew testDebugUnitTest assembleDebug` を通す。読み取りの規則（`CardParser`）を変えたら `CardParserTest` に例を足す
 - リリースは README の「リリース」の手順（Actions の Release を手動実行）

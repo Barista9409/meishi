@@ -92,6 +92,27 @@ fun WantedlyScreen(vm: MainViewModel, deleteMode: Boolean = false, onBack: () ->
     var finishedFetching by remember { mutableStateOf(false) }
     var fetchFailures by remember { mutableIntStateOf(0) }
 
+    // 削除（このアプリに取り込み済みの人だけを消す）
+    var wIds by remember { mutableStateOf<List<Long>?>(null) }
+    var inApp by remember { mutableStateOf<List<Long>>(emptyList()) }
+    var deleting by remember { mutableStateOf(false) }
+    var testDone by remember { mutableStateOf(false) }
+    var delDone by remember { mutableIntStateOf(0) }
+    var delTotal by remember { mutableIntStateOf(0) }
+    var delOk by remember { mutableIntStateOf(0) }
+    var delNg by remember { mutableIntStateOf(0) }
+    var delResult by remember { mutableStateOf<String?>(null) }
+    var confirmAll by remember { mutableStateOf(false) }
+    val deletedIds = remember { mutableSetOf<Long>() }
+    var pendingDelete by remember { mutableStateOf<List<Long>>(emptyList()) }
+
+    fun runDelete(ids: List<Long>) {
+        val w = web ?: return
+        pendingDelete = ids
+        deleting = true; delResult = null; delDone = 0; delTotal = ids.size; delOk = 0; delNg = 0; logs.clear()
+        w.evaluateJavascript("__wp.deleteIds(${org.json.JSONArray(ids)}); 0", null)
+    }
+
     fun summary() = buildString {
         append("Wantedly で見つかった ${total} 人を取り込みました。\n新しく ${added} 人を登録しました。")
         if (merged > 0) append("\nすでにいた ${merged} 人には、足りない項目と画像を足しました。")
@@ -126,7 +147,32 @@ fun WantedlyScreen(vm: MainViewModel, deleteMode: Boolean = false, onBack: () ->
                     if (added + merged + failed >= fetched - fail) { running = false; resultText = summary() }
                 }
             }
-            @JavascriptInterface fun error(msg: String) { scope.launch { running = false; resultText = msg } }
+            @JavascriptInterface fun error(msg: String) { scope.launch { running = false; deleting = false; resultText = msg; delResult = msg } }
+            @JavascriptInterface fun ids(json: String) {
+                scope.launch {
+                    val list = runCatching { org.json.JSONArray(json).let { a -> (0 until a.length()).map { a.getLong(it) } } }.getOrDefault(emptyList())
+                    inApp = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { list.filter { vm.repo.getByUid("wantedly-$it") != null } }
+                    wIds = list
+                }
+            }
+            @JavascriptInterface fun deleteProgress(i: Int, n: Int, ok: Int, ng: Int) { scope.launch { delDone = i; delTotal = n; delOk = ok; delNg = ng } }
+            @JavascriptInterface fun deleteEnd(ok: Int, ng: Int, left: Int, still: Int) {
+                scope.launch {
+                    deleting = false
+                    val wasTest = !testDone
+                    if (still == 0 && ok > 0) { deletedIds += pendingDelete; if (wasTest) testDone = true }
+                    delResult = buildString {
+                        append(if (wasTest) "1人だけ消して確かめました。" else "削除が終わりました。")
+                        append("\n消せた ${ok} 人")
+                        if (ng > 0) append("・消せなかった ${ng} 人")
+                        append("\nWantedly に残っているのは ${left} 人です。")
+                        if (still > 0) append("\n消したはずの ${still} 人がまだ残っています。もう一度数えて、やり直してください。")
+                        else if (wasTest && ok > 0) append("\nWantedly の一覧から消えたことを確かめました。続けて残りを削除できます。")
+                    }
+                    // 数え直した結果で人数を更新する
+                    web?.evaluateJavascript("__wp.listIds(); 0", null)
+                }
+            }
             @JavascriptInterface fun log(msg: String) { scope.launch { logs += msg } }
         }
     }
@@ -177,7 +223,19 @@ fun WantedlyScreen(vm: MainViewModel, deleteMode: Boolean = false, onBack: () ->
             Surface(color = MaterialTheme.colorScheme.secondaryContainer) {
                 Column(Modifier.fillMaxWidth().padding(12.dp)) {
                     val hint = if (deleteMode) {
-                        "自動で削除する機能は準備中です。ログインして名刺の一覧が出たら、下の「削除の方法を調べてコピー」を押してください（Web 版のプログラムの中を調べます。名前などの値はコピーされません）"
+                        val ids = wIds
+                        buildString {
+                            when {
+                                deleting -> append("削除中です。この画面を開いたままにしてください。\n$delDone / $delTotal（消せた $delOk・消せなかった $delNg）")
+                                ids == null -> append("ログインして名刺の一覧が出たら、下の「残っている人を数える」を押してください。消すのは、このアプリに取り込み済みの人だけです。")
+                                else -> {
+                                    append("Wantedly に残っているのは ${ids.size} 人。そのうちこのアプリに取り込み済みは ${inApp.size} 人です。")
+                                    if (ids.size > inApp.size) append("\n取り込んでいない ${ids.size - inApp.size} 人は消しません（先に「Wantedly People から取り込む」をしてください）。")
+                                }
+                            }
+                            delResult?.let { append("\n\n").append(it) }
+                            if (vm.settings.lastAutoBackup == 0L) append("\n\n※ まだ自動バックアップが一度も保存されていません。消す前に、設定の「バックアップ」で保存しておくことをおすすめします。")
+                        }
                     } else when {
                         running && total == 0 -> "つながっている人を数えています…（300人ずつ問い合わせます）"
                         running -> "取り込み中です。この画面を開いたままにしてください（1人1秒ほど）"
@@ -238,28 +296,29 @@ fun WantedlyScreen(vm: MainViewModel, deleteMode: Boolean = false, onBack: () ->
             )
             Row(Modifier.fillMaxWidth().navigationBarsPadding().padding(8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (deleteMode) {
-                    Button(onClick = {
-                        Toast.makeText(ctx, "調べています…（10秒ほど）", Toast.LENGTH_SHORT).show()
-                        web?.evaluateJavascript("(window.__wp ? (__wp.scanCode().then(r => { __wp.lastScan = r; }), 1) : 0)", null)
-                        scope.launch {
-                            var text = ""
-                            for (k in 0 until 60) {
-                                delay(1000)
-                                val done = kotlinx.coroutines.CompletableDeferred<String>()
-                                web?.evaluateJavascript("(window.__wp && __wp.lastScan) ? (__wp.lastScan + '\\n' + __wp.report()) : ''") { r ->
-                                    done.complete(runCatching { org.json.JSONArray("[$r]").getString(0) }.getOrDefault(""))
-                                }
-                                text = done.await()
-                                if (text.isNotBlank()) break
-                            }
-                            if (text.isBlank()) {
-                                Toast.makeText(ctx, "調べられませんでした。ページを読み込み直してください", Toast.LENGTH_LONG).show()
-                            } else {
-                                ctx.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("調べた結果", text))
-                                Toast.makeText(ctx, "コピーしました（${text.length} 文字）", Toast.LENGTH_SHORT).show()
-                            }
+                    val ids = wIds
+                    val targets = inApp.filter { it !in deletedIds }
+                    when {
+                        ids == null -> Button(onClick = {
+                            delResult = null
+                            web?.evaluateJavascript("(window.__wp ? (__wp.listIds(), 1) : 0)", null)
+                        }, enabled = !deleting, modifier = Modifier.weight(1f)) { Text("残っている人を数える") }
+                        !testDone -> Button(onClick = { runDelete(targets.take(1)) }, enabled = !deleting && targets.isNotEmpty(), modifier = Modifier.weight(1f)) {
+                            Text("まず1人だけ消して確かめる")
                         }
-                    }, modifier = Modifier.weight(1f)) { Text("削除の方法を調べてコピー") }
+                        else -> Button(onClick = { confirmAll = true }, enabled = !deleting && targets.isNotEmpty(),
+                            colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                            modifier = Modifier.weight(1f)) { Text("残り ${targets.size} 人を Wantedly から削除") }
+                    }
+                    if (confirmAll) {
+                        androidx.compose.material3.AlertDialog(
+                            onDismissRequest = { confirmAll = false },
+                            title = { Text("${targets.size} 人を Wantedly から削除しますか？") },
+                            text = { Text("Wantedly のつながりから消します。元に戻せません。このアプリの名刺はそのまま残ります。") },
+                            confirmButton = { TextButton(onClick = { confirmAll = false; runDelete(targets) }) { Text("削除する") } },
+                            dismissButton = { TextButton(onClick = { confirmAll = false }) { Text("やめる") } },
+                        )
+                    }
                     return@Row
                 }
                 Button(
