@@ -96,7 +96,7 @@ object CardParser {
         "取締役", "執行役員", "上席執行役員", "常務執行役員", "専務執行役員", "執行役", "代表執行役", "監査役",
         "会長", "社長", "副社長", "専務", "常務", "理事長", "副理事長", "理事", "院長", "副院長", "所長", "副所長",
         "支店長", "支社長", "工場長", "本部長", "副本部長", "事業部長", "部長", "副部長", "部長代理", "次長",
-        "室長", "担当部長", "担当課長", "担当次長", "担当係長", "課長", "課長代理", "副課長", "係長", "主任", "主査", "主幹", "参事", "副参事", "班長", "店長", "副店長",
+        "室長", "審査官", "上席審査官", "主任上席審査官", "主任審査官", "調査官", "専門官", "企画官", "担当部長", "担当課長", "担当次長", "担当係長", "課長", "課長代理", "副課長", "係長", "主任", "主査", "主幹", "参事", "副参事", "班長", "店長", "副店長",
         "マネージャー", "マネジャー", "シニアマネージャー", "ゼネラルマネージャー", "リーダー", "チーフ", "ディレクター",
         "プロデューサー", "エンジニア", "デザイナー", "コンサルタント", "アナリスト", "スペシャリスト", "アドバイザー",
         "教授", "准教授", "助教", "講師", "研究員", "主任研究員", "上席研究員", "弁護士", "弁理士", "税理士",
@@ -112,6 +112,9 @@ object CardParser {
     private val LABEL_ONLY = Regex("""(?i)^(?:tel|fax|e-?mail|mail|url|web|mobile|携帯|電話|住所|〒)[\s:：.]*$""")
 
     private val LEGAL_FORM_ONLY = Regex("""^(?:国立大学|公立大学|学校|医療|社会福祉|独立行政|地方独立行政|一般社団|公益社団|一般財団|公益財団|特定非営利活動|宗教|社会医療)法人$""")
+    /** 「○○省」と、その下の「○○庁」などはつなげて1つの会社名にする */
+    private val MINISTRY = Regex("""^\S{1,8}省$""")
+    private val AGENCY = Regex("""^\S{1,8}(?:庁|局|院|研究所)$""")
     private val INSTITUTION = Regex("""(?:大学|大学校|学校|学園|学院|病院|医院|クリニック|機構|協会|財団|センター|研究所|研究機構|会)$""")
 
     /**
@@ -121,9 +124,36 @@ object CardParser {
     fun mergeVerticalPieces(lines: List<OcrLine>): List<OcrLine> {
         val short = Regex("""^[\p{IsHan}\p{IsHiragana}\p{IsKatakana}ー々]{1,3}$""")
         val list = lines.toMutableList()
+        // ふつうの文字の大きさ（横に並んだ切れ端をつなげるのは、これよりはっきり大きい字だけ）
+        val median = lines.map { minOf(it.width.takeIf { w -> w > 0 } ?: it.height, it.height) }.filter { it > 0 }.sorted()
+            .let { if (it.isEmpty()) 0 else it[it.size / 2] }
         var merged = true
         while (merged) {
             merged = false
+            // 横に並んだ大きな字の切れ端（字間の広い氏名「見 本 一 郎」が1字ずつ返ってくるとき）
+            hloop@ for (i in list.indices) for (j in list.indices) {
+                if (i == j) continue
+                val a = list[i]; val b = list[j]  // a が左、b が右
+                val ta = a.text.replace(" ", ""); val tb = b.text.replace(" ", "")
+                if (!short.matches(ta) || !short.matches(tb)) continue
+                if (a.width <= 0 || b.width <= 0 || a.height <= 0 || b.height <= 0) continue
+                if (a.height > a.width * 1.8 || b.height > b.width * 1.8) continue  // 縦書きは下で
+                val sa = a.height; val sb = b.height
+                if (median <= 0 || minOf(sa, sb) < median * 1.3) continue
+                if (kotlin.math.abs(sa - sb) > maxOf(sa, sb) * 0.3) continue
+                if (kotlin.math.abs(a.top - b.top) > maxOf(sa, sb) * 0.35) continue
+                val gap = b.left - (a.left + a.width)
+                if (gap < -sa * 0.2 || gap > maxOf(sa, sb) * 2.5) continue
+                val ga = if (a.gaps.size == ta.length - 1) a.gaps else List(ta.length - 1) { 0f }
+                val gb = if (b.gaps.size == tb.length - 1) b.gaps else List(tb.length - 1) { 0f }
+                val size = (sa + sb) / 2f
+                val joined = OcrLine(ta + tb, maxOf(sa, sb), minOf(a.top, b.top), a.left, b.left + b.width - a.left,
+                    ga + listOf(gap / size) + gb)
+                list[i] = joined; list.removeAt(j)
+                merged = true
+                break@hloop
+            }
+            if (merged) continue
             loop@ for (i in list.indices) for (j in list.indices) {
                 if (i == j) continue
                 val a = list[i]; val b = list[j]  // a が上、b が下
@@ -262,9 +292,10 @@ object CardParser {
             if (best >= 0) {
                 var text = rest[best].trim()
                 // 「国立大学法人」「学校法人」のように法人の種類だけの行なら、すぐ隣の「○○大学」などをつなげる
-                if (LEGAL_FORM_ONLY.matches(text)) {
+                val ministry = MINISTRY.matches(text)
+                if (LEGAL_FORM_ONLY.matches(text) || ministry) {
                     val b0 = items[best]
-                    val near = rest.indices.filter { it != best && rest[it].isNotBlank() && INSTITUTION.containsMatchIn(rest[it].trim()) }
+                    val near = rest.indices.filter { it != best && rest[it].isNotBlank() && (if (ministry) AGENCY else INSTITUTION).containsMatchIn(rest[it].trim()) }
                         .minByOrNull { kotlin.math.abs(items[it].top - b0.top) + kotlin.math.abs(items[it].left - b0.left) }
                     if (near != null) { text = "$text ${rest[near].trim()}"; rest[near] = ""; used[near] = true }
                 }
@@ -324,11 +355,17 @@ object CardParser {
             val d = DEPT_SUFFIX.findAll(line).toList()
             // 「阿部 一郎」のような名前（部で終わる姓）は部署にしない。ふつうの文字よりずっと大きい文字（名前）も部署にしない
             val big = items[i].height > 0 && medianHeight > 0 && items[i].height >= medianHeight * 1.6
-            val nameWithBu = d.isNotEmpty() && ((isNameLike(line) && line.contains(' ') && d.last().range.last + 1 < line.length) || (big && SHORT_CJK.matches(line.replace(" ", ""))))
+            val nameWithBu = d.isNotEmpty() && ((isNameLike(line) && line.contains(' ') && line.replace(" ", "").length <= 5 && d.last().range.last + 1 < line.length) || (big && SHORT_CJK.matches(line.replace(" ", ""))))
             if (d.isNotEmpty() && !nameWithBu) {
                 val first = d.first().range.first
-                val last = d.last().range.last + 1
-                val dept = line.substring(first, last).trim()
+                var last = d.last().range.last + 1
+                var dept = line.substring(first, last).trim()
+                // 「審査第四部 映像システム」のように、部署の後ろに続く言葉も部署に入れる（名前・数字・会社名らしいものは除く）
+                val tail = line.substring(last).trim()
+                if (tail.isNotEmpty() && !foundTitle && tail.none { it.isDigit() || it == '@' } && !hasCompanyWord(tail) &&
+                    !(SHORT_CJK.matches(tail.replace(" ", "")) && Regex("""^[一-龥々 ]+$""").matches(tail))) {
+                    dept = line.substring(first).trim(); last = line.length
+                }
                 if (dept.isNotEmpty() && !hasCompanyWord(dept)) {
                     depts += dept
                     line = (line.substring(0, first) + " " + line.substring(last)).trim()

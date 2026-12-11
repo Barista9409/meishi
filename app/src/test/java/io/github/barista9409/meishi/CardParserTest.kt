@@ -237,4 +237,26 @@ class CardParserTest {
         assertEquals("見本 太郎", r.name)
         assertEquals("営業部", r.department)
     }
+
+    /** 字間の広い大きな氏名が1字ずつ別々に返ってきても、いちばん大きな字として氏名にする */
+    @Test fun bigLetterSpacedNameInSingleChars() {
+        val r = CardParser.parse(listOf(
+            OcrLine("見本省", 20, 60, 160, 110),
+            OcrLine("見本庁", 26, 90, 160, 90),
+            OcrLine("審査第四部 映像システム", 20, 140, 160, 290),
+            OcrLine("主任上席審査官", 20, 170, 160, 170),
+            OcrLine("見", 44, 220, 155, 44),
+            OcrLine("本", 44, 221, 225, 44),
+            OcrLine("一", 44, 220, 320, 44),
+            OcrLine("郎", 44, 220, 390, 44),
+            OcrLine("〒100-0000", 18, 330, 160, 130),
+            OcrLine("東京都見本区見本町3-4-3", 18, 355, 160, 330),
+            OcrLine("TEL: 03-0000-0000 FAX: 03-0000-0001", 16, 385, 160, 450),
+            OcrLine("E-mail: taro@example.com", 16, 410, 160, 300),
+        ))
+        assertEquals("見本 一郎", r.name)
+        assertEquals("見本省 見本庁", r.company)
+        assertEquals("審査第四部 映像システム", r.department)
+        assertEquals("主任上席審査官", r.title)
+    }
 }
