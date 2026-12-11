@@ -112,7 +112,12 @@ object CardParser {
     private val LABEL_ONLY = Regex("""(?i)^(?:tel|fax|e-?mail|mail|url|web|mobile|携帯|電話|住所|〒)[\s:：.]*$""")
 
     fun parse(lines: List<OcrLine>): ParsedCard {
-        val items = lines.map { it.copy(text = normalize(it.text)) }.filter { it.text.isNotBlank() }
+        // 縦書きの行（縦に長い）は、文字の大きさが行の幅になる。高さと幅を入れ替えて横書きと同じに扱う
+        val items = lines.map { l ->
+            val t = normalize(l.text)
+            val vertical = l.width > 0 && l.height > l.width * 1.8 && t.replace(" ", "").length >= 2
+            if (vertical) l.copy(text = t, height = l.width, width = l.height) else l.copy(text = t)
+        }.filter { it.text.isNotBlank() }
         val used = BooleanArray(items.size)
         // 1行の中で使った部分を消していく（残りをほかの項目にあてる）
         val rest = items.map { it.text }.toMutableList()

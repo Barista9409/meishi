@@ -21,14 +21,14 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 enum class SortOrder(val key: String, val label: String) {
-    MET_DESC("met_desc", "交換日が新しい順"),
-    MET_ASC("met_asc", "交換日が古い順"),
     ADDED("added", "追加した順"),
     NAME("name", "名前順"),
-    COMPANY("company", "会社名順"),
-    UPDATED("updated", "更新が新しい順");
+    COMPANY("company", "会社名順");
 
-    companion object { fun of(key: String) = entries.firstOrNull { it.key == key } ?: MET_DESC }
+    companion object {
+        /** 前の版の並び順（交換日・更新順など）は「追加した順」にする */
+        fun of(key: String) = entries.firstOrNull { it.key == key } ?: ADDED
+    }
 }
 
 data class Filter(
@@ -64,7 +64,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     val companies: StateFlow<List<CompanyGroup>> = combine(all, filter) { cards, f ->
-        apply(cards, f.copy(company = null), SortOrder.MET_DESC)
+        apply(cards, f.copy(company = null), SortOrder.ADDED)
             .groupBy { Normalizer.forSearch(it.company).ifEmpty { "" } }
             .map { (_, list) ->
                 val name = list.first().company.ifBlank { "（会社名なし）" }
@@ -88,12 +88,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 (!f.favoritesOnly || c.favorite)
         }
         return when (s) {
-            SortOrder.MET_DESC -> list.sortedWith(compareByDescending<Card> { it.metAt }.thenByDescending { it.id })
-            SortOrder.MET_ASC -> list.sortedWith(compareBy<Card> { it.metAt }.thenBy { it.id })
-            SortOrder.NAME -> list.sortedBy { Normalizer.forSearch(it.sortName) }
-            SortOrder.COMPANY -> list.sortedWith(compareBy<Card> { Normalizer.forSearch(stripCorp(it.sortCompany)) }.thenBy { Normalizer.forSearch(it.sortName) })
-            SortOrder.ADDED -> list.sortedWith(compareByDescending<Card> { it.createdAt }.thenByDescending { it.id })
-            SortOrder.UPDATED -> list.sortedByDescending { it.updatedAt }
+            // 「追加した順」は Wantedly と同じく名刺交換日（取り込んだ名刺は Wantedly に追加した日）の新しい順
+            SortOrder.ADDED -> list.sortedWith(compareByDescending<Card> { it.metAt }.thenByDescending { it.createdAt }.thenByDescending { it.id })
+            SortOrder.NAME -> list.sortedWith(compareBy<Card> { Normalizer.forSearch(it.sortName).isEmpty() }.thenBy { Normalizer.forSearch(it.sortName) })
+            // 会社名のない名刺は最後
+            SortOrder.COMPANY -> list.sortedWith(compareBy<Card> { it.company.isBlank() }
+                .thenBy { Normalizer.forSearch(stripCorp(it.sortCompany)) }.thenBy { Normalizer.forSearch(it.sortName) })
         }
     }
 

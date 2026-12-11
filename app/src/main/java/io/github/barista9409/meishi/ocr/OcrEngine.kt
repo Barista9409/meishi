@@ -27,8 +27,12 @@ class OcrEngine(private val context: Context) {
                 val h = box?.height() ?: 0
                 // 1文字ずつの位置から、文字と文字のすき間（文字の高さに対する割合）を出す。姓と名の区切りを見つけるのに使う
                 val symbols = line.elements.flatMap { it.symbols }.filter { it.text.isNotBlank() && it.boundingBox != null }
-                val gaps = if (h > 0 && symbols.size >= 2) symbols.zipWithNext { a, b ->
-                    (b.boundingBox!!.left - a.boundingBox!!.right).toFloat() / h
+                val w = box?.width() ?: 0
+                val vertical = w > 0 && h > w * 1.8
+                // 縦書きなら上下のすき間を、文字の大きさ（行の幅）で割る
+                val size = if (vertical) w else h
+                val gaps = if (size > 0 && symbols.size >= 2) symbols.zipWithNext { a, b ->
+                    (if (vertical) b.boundingBox!!.top - a.boundingBox!!.bottom else b.boundingBox!!.left - a.boundingBox!!.right).toFloat() / size
                 } else emptyList()
                 OcrLine(line.text, h, box?.top ?: 0, box?.left ?: 0, box?.width() ?: 0, gaps)
             }

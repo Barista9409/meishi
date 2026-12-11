@@ -260,11 +260,9 @@ private fun dayLabel(t: Long): String = Calendar.getInstance().apply { timeInMil
 }
 
 private fun headerOf(c: Card, sort: SortOrder): String = when (sort) {
-    SortOrder.MET_DESC, SortOrder.MET_ASC -> dayLabel(c.metAt)
-    SortOrder.ADDED -> dayLabel(c.createdAt)
+    SortOrder.ADDED -> dayLabel(c.metAt)
     SortOrder.NAME -> Normalizer.indexLabel(c.sortName)
     SortOrder.COMPANY -> c.company.ifBlank { "（会社名なし）" }
-    SortOrder.UPDATED -> ""
 }
 
 @Composable

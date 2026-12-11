@@ -199,4 +199,18 @@ class CardParserTest {
         ))
         assertEquals("森 誠", r.name)
     }
+
+    /** 縦書きの名刺：行が縦に長いので、文字の大きさは行の幅で比べる */
+    @Test fun verticalCard() {
+        val r = CardParser.parse(listOf(
+            OcrLine("国立大学法人", 190, 150, 760, 30),
+            OcrLine("見本工業大学", 220, 150, 715, 30),
+            OcrLine("助教", 55, 40, 500, 28),
+            OcrLine("見本一郎", 400, 60, 380, 75),
+            OcrLine("ひとづくり ものづくり 未来づくり", 420, 40, 190, 25),
+            OcrLine("活きた教育 活きた研究", 280, 160, 95, 25),
+        ))
+        assertEquals("見本 一郎", r.name)
+        assertEquals("助教", r.title)
+    }
 }
