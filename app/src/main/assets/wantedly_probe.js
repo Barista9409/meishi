@@ -3,6 +3,8 @@
 (() => {
   if (window.__wp) return;
   const seen = {};
+  const writes = {};  // GET 以外の問い合わせ（削除など）。中身の値は残さない
+  const auxIds = new Set();
   const shape = (v, d = 0) => {
     if (d > 7) return '…';
     if (Array.isArray(v)) return v.length ? [shape(v[0], d + 1), 'len' + v.length] : [];
@@ -34,6 +36,7 @@
     if (auth) raw.token = String(auth).replace(/^Bearer\s+/i, '');
     if (/^\/api\/users\/\d+$/.test(u.pathname)) raw.detailUrl = u.href;
     if (u.pathname === '/api/account' && j && j.id) raw.accountId = j.id;
+    if (/^\/api\/users\/\d+$/.test(u.pathname) && j && j.editable_aux_profile && j.editable_aux_profile.id) auxIds.add(j.editable_aux_profile.id);
     if (u.pathname === '/api/yashima/users/diff' && method.toUpperCase() === 'POST') {
       raw.diff = { url: u.href, body, headers, credentials };
       (j && j.updated_user_ids || []).forEach(id => raw.ids.add(id));
@@ -54,6 +57,17 @@
       if (!seen[k]) seen[k] = shape(j);
     } catch (e) {}
   };
+  const noteWrite = (url, method, body, status) => {
+    try {
+      if (!method || method.toUpperCase() === 'GET') return;
+      const u = new URL(url, location.href);
+      if (u.hostname === 'accounts.wantedly.com') return;  // ログインは記録しない
+      const nums = (u.pathname.match(/\d+/g) || []).map(Number);
+      const kind = nums.map(n => raw.ids.has(n) ? 'ユーザーID' : auxIds.has(n) ? '名刺ID' : n === raw.accountId ? '自分のID' : '不明').join(',');
+      const k = method.toUpperCase() + ' ' + mask(url) + ' ' + bodyInfo(body);
+      writes[k] = 'HTTP ' + status + (kind ? '（パスの数字: ' + kind + '）' : '');
+    } catch (e) {}
+  };
   const of = window.fetch;
   window.fetch = async (...a) => {
     const r = await of(...a);
@@ -61,7 +75,9 @@
       const req = a[0], o = a[1] || {};
       const url = typeof req === 'string' ? req : (req && req.url) || String(req);
       const hs = Object.assign(normHeaders(req && req.headers), normHeaders(o.headers));
-      r.clone().text().then(t => record(url, o.method || (req && req.method) || 'GET', typeof o.body === 'string' ? o.body : '', t, hs, o.credentials));
+      const m = o.method || (req && req.method) || 'GET';
+      noteWrite(url, m, typeof o.body === 'string' ? o.body : '', r.status);
+      r.clone().text().then(t => record(url, m, typeof o.body === 'string' ? o.body : '', t, hs, o.credentials));
     } catch (e) {}
     return r;
   };
@@ -70,6 +86,7 @@
   XMLHttpRequest.prototype.setRequestHeader = function (k, v) { (this.__h = this.__h || {})[k] = v; return osh.call(this, k, v); };
   XMLHttpRequest.prototype.open = function (m, u, ...r) { this.__m = m; this.__u = u; return oo.call(this, m, u, ...r); };
   XMLHttpRequest.prototype.send = function (b) {
+    this.addEventListener('load', () => { try { noteWrite(this.__u, this.__m, typeof b === 'string' ? b : '', this.status); } catch (e) {} });
     this.addEventListener('load', () => { try { if (typeof this.responseText === 'string') record(this.__u, this.__m, typeof b === 'string' ? b : '', this.responseText, this.__h || {}, this.withCredentials ? 'include' : undefined); } catch (e) {} });
     return os.call(this, b);
   };
@@ -188,7 +205,7 @@
       const embedded = [...document.querySelectorAll('script[type="application/json"]')].slice(0, 5).map(s => { try { return { id: s.id, shape: shape(JSON.parse(s.textContent)) }; } catch (e) { return null; } }).filter(Boolean);
       const imgs = {};
       for (const i of document.images) { const k = mask(i.currentSrc || i.src); if (!imgs[k]) imgs[k] = i.naturalWidth + 'x' + i.naturalHeight; }
-      return JSON.stringify({ page: mask(location.href), ua: navigator.userAgent.slice(0, 40), apis: seen, globals, embedded, imgs: Object.entries(imgs).slice(0, 40) }, null, 1);
+      return JSON.stringify({ page: mask(location.href), ua: navigator.userAgent.slice(0, 40), writes, apis: seen, globals, embedded, imgs: Object.entries(imgs).slice(0, 40) }, null, 1);
     },
   };
 })();
