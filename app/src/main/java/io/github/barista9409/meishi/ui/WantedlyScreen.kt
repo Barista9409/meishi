@@ -91,7 +91,7 @@ fun WantedlyScreen(vm: MainViewModel, onBack: () -> Unit) {
     var fetchFailures by remember { mutableIntStateOf(0) }
 
     fun summary() = buildString {
-        append("新しく ${added} 人を登録しました。")
+        append("Wantedly で見つかった ${total} 人を取り込みました。\n新しく ${added} 人を登録しました。")
         if (merged > 0) append("\nすでにいた ${merged} 人には、足りない項目と画像を足しました。")
         append("\n名刺の画像は ${images} 枚を取り込みました。")
         if (failed + fetchFailures > 0) append("\n${failed + fetchFailures} 人は取り込めませんでした（もう一度押すと、取り込めなかった人だけ足されます）。")
@@ -175,6 +175,7 @@ fun WantedlyScreen(vm: MainViewModel, onBack: () -> Unit) {
             Surface(color = MaterialTheme.colorScheme.secondaryContainer) {
                 Column(Modifier.fillMaxWidth().padding(12.dp)) {
                     val hint = when {
+                        running && total == 0 -> "つながっている人を数えています…（300人ずつ問い合わせます）"
                         running -> "取り込み中です。この画面を開いたままにしてください（1人1秒ほど）"
                         resultText != null -> resultText!!
                         foundIds == 0 -> "ログインして、名刺の一覧を開いてください（画面の見た目は崩れていてもかまいません）"

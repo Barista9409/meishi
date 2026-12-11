@@ -24,7 +24,7 @@
     } catch (e) { return 'body' + b.length; }
   };
   // 取り出しに使う生の情報（この端末の中だけで使い、外へは出さない）
-  const raw = { headers: null, credentials: undefined, detailUrl: null, diff: null, ids: new Set(), accountId: null, token: null, imgTpl: null };
+  const raw = { listUrl: null, headers: null, credentials: undefined, detailUrl: null, diff: null, ids: new Set(), accountId: null, token: null, imgTpl: null };
   const keep = (url, method, body, headers, credentials, j) => {
     let u; try { u = new URL(url, location.href); } catch (e) { return; }
     if (u.hostname === 'accounts.wantedly.com' && j && j.access_token) raw.token = j.access_token;
@@ -38,7 +38,7 @@
       raw.diff = { url: u.href, body, headers, credentials };
       (j && j.updated_user_ids || []).forEach(id => raw.ids.add(id));
     }
-    if (u.pathname === '/api/yashima/users' && Array.isArray(j)) j.forEach(x => x && x.id && raw.ids.add(x.id));
+    if (u.pathname === '/api/yashima/users' && Array.isArray(j)) { raw.listUrl = u.href; j.forEach(x => x && x.id && raw.ids.add(x.id)); }
   };
   const normHeaders = h => {
     if (!h) return {};
@@ -93,15 +93,46 @@
       const B = window.MeishiBridge;
       try {
         imgInfo();
-        // つながっている人の ID を最初から取り直す（端末に前回の記録があると差分しか来ないため）
+        // つながっている人の ID を集め直す。サーバーは1回に300人までしか返さないので、増えなくなるまで続きを問い合わせる
         if (raw.diff) {
           try {
-            const b = JSON.parse(raw.diff.body || '{}');
-            b.fetched_user_ids = []; b.last_fetched_at = null; b.revision = null;
-            const r = await of(raw.diff.url, { method: 'POST', headers: raw.diff.headers, credentials: raw.diff.credentials, body: JSON.stringify(b) });
-            const j = await r.json();
-            (j.updated_user_ids || []).forEach(id => raw.ids.add(id));
+            const base = JSON.parse(raw.diff.body || '{}');
+            let revision = null, lastFetched = null;
+            for (let round = 0; round < 60; round++) {
+              const b = Object.assign({}, base, { fetched_user_ids: [...raw.ids], last_fetched_at: lastFetched, revision });
+              if (round === 0) { b.fetched_user_ids = []; }
+              const r = await of(raw.diff.url, { method: 'POST', headers: raw.diff.headers, credentials: raw.diff.credentials, body: JSON.stringify(b) });
+              const j = await r.json();
+              const before = raw.ids.size;
+              (j.updated_user_ids || []).forEach(id => raw.ids.add(id));
+              B.log('ID ' + round + ': ' + (j.updated_user_ids || []).length + ' 件、合計 ' + raw.ids.size);
+              if (!(j.updated_user_ids || []).length || !j.current_revision || j.current_revision === revision || (round > 0 && raw.ids.size === before)) break;
+              revision = j.current_revision;
+              await sleep(300);
+            }
           } catch (e) { B.log('ID の取り直しに失敗: ' + e); }
+        }
+        // 一覧のページを順にめくって ID を足す（上の方法で取りこぼしたとき用）
+        if (raw.listUrl) {
+          try {
+            const per = 100;
+            let prevFirst = null;
+            for (let page = 1; page <= 100; page++) {
+              const u = new URL(raw.listUrl);
+              u.searchParams.delete('ids'); u.searchParams.set('page', page); u.searchParams.set('perPage', per);
+              const r = await of(u.href, { headers: raw.headers || {}, credentials: raw.credentials });
+              if (!r.ok) break;
+              const j = await r.json();
+              if (!Array.isArray(j) || !j.length) break;
+              if (j[0] && j[0].id === prevFirst) break; // ページを変えても同じ中身が返るとき
+              prevFirst = j[0] && j[0].id;
+              const before = raw.ids.size;
+              j.forEach(x => x && x.id && raw.ids.add(x.id));
+              B.log('一覧 ' + page + ': ' + j.length + ' 件、合計 ' + raw.ids.size);
+              if (j.length < per && raw.ids.size === before) break;
+              await sleep(300);
+            }
+          } catch (e) { B.log('一覧の取得に失敗: ' + e); }
         }
         if (raw.accountId) raw.ids.delete(raw.accountId);
         const ids = [...raw.ids];
