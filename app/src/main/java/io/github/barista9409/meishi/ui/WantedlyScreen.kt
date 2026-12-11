@@ -177,7 +177,7 @@ fun WantedlyScreen(vm: MainViewModel, deleteMode: Boolean = false, onBack: () ->
             Surface(color = MaterialTheme.colorScheme.secondaryContainer) {
                 Column(Modifier.fillMaxWidth().padding(12.dp)) {
                     val hint = if (deleteMode) {
-                        "自動で削除する機能は準備中です。準備のため、この画面で Wantedly の名刺をだれか1人だけ削除してから、下の「調べた結果をコピー」を押してください（名前などの値はコピーされません）"
+                        "自動で削除する機能は準備中です。ログインして名刺の一覧が出たら、下の「削除の方法を調べてコピー」を押してください（Web 版のプログラムの中を調べます。名前などの値はコピーされません）"
                     } else when {
                         running && total == 0 -> "つながっている人を数えています…（300人ずつ問い合わせます）"
                         running -> "取り込み中です。この画面を開いたままにしてください（1人1秒ほど）"
@@ -219,6 +219,8 @@ fun WantedlyScreen(vm: MainViewModel, deleteMode: Boolean = false, onBack: () ->
                         addJavascriptInterface(bridge, "MeishiBridge")
                         val docStart = WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)
                         if (docStart) WebViewCompat.addDocumentStartJavaScript(this, probe, setOf("https://people.wantedly.com"))
+                        // 「削除しますか？」などの確認ダイアログを出せるようにする
+                        webChromeClient = android.webkit.WebChromeClient()
                         webViewClient = object : WebViewClient() {
                             override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
                                 if (!docStart && url?.startsWith("https://people.wantedly.com") == true) view.evaluateJavascript(probe, null)
@@ -237,16 +239,27 @@ fun WantedlyScreen(vm: MainViewModel, deleteMode: Boolean = false, onBack: () ->
             Row(Modifier.fillMaxWidth().navigationBarsPadding().padding(8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (deleteMode) {
                     Button(onClick = {
-                        web?.evaluateJavascript("(window.__wp ? __wp.report() : '')") { r ->
-                            val text = runCatching { org.json.JSONArray("[$r]").getString(0) }.getOrDefault("")
+                        Toast.makeText(ctx, "調べています…（10秒ほど）", Toast.LENGTH_SHORT).show()
+                        web?.evaluateJavascript("(window.__wp ? (__wp.scanCode().then(r => { __wp.lastScan = r; }), 1) : 0)", null)
+                        scope.launch {
+                            var text = ""
+                            for (k in 0 until 60) {
+                                delay(1000)
+                                val done = kotlinx.coroutines.CompletableDeferred<String>()
+                                web?.evaluateJavascript("(window.__wp && __wp.lastScan) ? (__wp.lastScan + '\\n' + __wp.report()) : ''") { r ->
+                                    done.complete(runCatching { org.json.JSONArray("[$r]").getString(0) }.getOrDefault(""))
+                                }
+                                text = done.await()
+                                if (text.isNotBlank()) break
+                            }
                             if (text.isBlank()) {
-                                Toast.makeText(ctx, "まだ何も記録できていません。ページを読み込み直してください", Toast.LENGTH_LONG).show()
+                                Toast.makeText(ctx, "調べられませんでした。ページを読み込み直してください", Toast.LENGTH_LONG).show()
                             } else {
                                 ctx.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("調べた結果", text))
                                 Toast.makeText(ctx, "コピーしました（${text.length} 文字）", Toast.LENGTH_SHORT).show()
                             }
                         }
-                    }, modifier = Modifier.weight(1f)) { Text("調べた結果をコピー") }
+                    }, modifier = Modifier.weight(1f)) { Text("削除の方法を調べてコピー") }
                     return@Row
                 }
                 Button(

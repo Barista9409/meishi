@@ -103,6 +103,29 @@
   };
   window.__wp = {
     count: () => Object.keys(seen).length,
+    /**
+     * Web 版のプログラム（公開されている JS）から、問い合わせ先の書き方を探す（削除の方法を調べるため）。
+     * プログラムの文字列だけを見るので、名刺の値は入らない
+     */
+    scanCode: async () => {
+      const urls = [...new Set(performance.getEntriesByType('resource').map(e => e.name)
+        .concat([...document.scripts].map(x => x.src)).filter(u => /\.js(\?|$)/.test(u)))];
+      const hits = new Set(), failed = [];
+      for (const u of urls) {
+        try {
+          const t = await (await of(u)).text();
+          const re = /["'`]([^"'`\s]{0,80}(?:aux_profile|yashima|\/api\/users|contacts?)[^"'`\s]{0,80})["'`]/g;
+          let m;
+          while ((m = re.exec(t)) && hits.size < 400) {
+            const around = t.slice(Math.max(0, m.index - 120), m.index + m[0].length + 120).replace(/\s+/g, ' ');
+            if (/delete|destroy|remove|hide|archive|DELETE/i.test(around)) hits.add(around);
+          }
+          const re2 = /.{0,120}(?:method:\s*["']DELETE["']|\.delete\(|destroy\w*\().{0,160}/g;
+          while ((m = re2.exec(t)) && hits.size < 400) if (/aux|yashima|user|contact|card/i.test(m[0])) hits.add(m[0].replace(/\s+/g, ' '));
+        } catch (e) { failed.push(mask(u)); }
+      }
+      return JSON.stringify({ scripts: urls.map(u => u.replace(/\?.*$/, '')), failed, hits: [...hits] }, null, 1);
+    },
     /** 取り出しの準備ができたか（人数・詳細の取り方・鍵） */
     status: () => { imgInfo(); return JSON.stringify({ ids: raw.ids.size - (raw.ids.has(raw.accountId) ? 1 : 0), detail: !!raw.detailUrl, token: !!raw.token, headers: !!raw.headers }); },
     /** 全員の詳細を1人ずつ取り、アプリ（MeishiBridge）へ渡す */
