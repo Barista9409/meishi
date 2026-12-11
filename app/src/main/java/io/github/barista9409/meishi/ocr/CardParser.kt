@@ -181,7 +181,7 @@ object CardParser {
                 if (s > bestScore) { bestScore = s; best = i }
             }
             if (best >= 0) {
-                company = rest[best].trim()
+                company = fixLatinLookalikes(rest[best].trim())
                 rest[best] = ""
                 used[best] = true
             }
@@ -197,13 +197,24 @@ object CardParser {
             for (t in TITLES) {
                 val idx = indexOfWord(line, t)
                 if (idx >= 0) {
-                    // 「営業部長」のように部署と役職がくっついている場合も、役職の語から後ろを役職にする
                     val end = titleEnd(line, idx + t.length)
                     titles += line.substring(idx, end).trim()
-                    line = (line.substring(0, idx) + " " + line.substring(end)).trim()
+                    var before = line.substring(0, idx)
+                    // 「DX推進課長」→ 部署「DX推進課」＋役職「課長」（「〇〇担当課長」は「〇〇担当」＋「課長」）
+                    val unit = t.removeSuffix("長")
+                    if (t.endsWith("長") && unit in GLUED_UNITS && before.isNotEmpty() && !before.last().isWhitespace() && !before.endsWith("担当")) {
+                        before += unit
+                    }
+                    line = (before + " " + line.substring(end)).replace(Regex("\\s+"), " ").trim()
                     foundTitle = true
                     break
                 }
+            }
+            // 役職のある行の残りは部署（「開発戦略課技術戦略担当」のように部・課で終わらないものも）
+            if (foundTitle && line.isNotEmpty() && !(isNameLike(line) && (line.contains(' ') || line.length <= 5)) && line.replace("兼", "").trim(' ', ',', '、', '/').length >= 2) {
+                depts += line.trim(' ', ',', '、', '/')
+                rest[i] = ""
+                continue
             }
             val d = DEPT_SUFFIX.findAll(line).toList()
             // 「阿部 一郎」のような名前（部で終わる姓）は部署にしない
@@ -244,6 +255,22 @@ object CardParser {
             if (best >= 0) {
                 name = rest[best].trim().replace(Regex("\\s+"), " ")
                 rest[best] = ""
+                // 姓と名の間が広いと別々の行になる。同じ高さ・同じ大きさで横に並んだ漢字・かなをつなげる
+                val b = items[best]
+                if (b.height > 0 && !name.contains(' ') && SHORT_CJK.matches(name)) {
+                    val partner = rest.indices.filter { j ->
+                        val o = items[j]
+                        val t = rest[j].trim()
+                        j != best && SHORT_CJK.matches(t) && o.height > 0 &&
+                            kotlin.math.abs(o.height - b.height) <= maxOf(o.height, b.height) * 0.3 &&
+                            kotlin.math.abs(o.top - b.top) <= maxOf(o.height, b.height) * 0.6 && o.left != b.left
+                    }.minByOrNull { kotlin.math.abs(items[it].left - b.left) }
+                    if (partner != null) {
+                        val p = rest[partner].trim()
+                        name = if (items[partner].left < b.left) "$p $name" else "$name $p"
+                        rest[partner] = ""
+                    }
+                }
             }
         }
 
@@ -255,14 +282,15 @@ object CardParser {
         val extraEmails = emails.drop(1).map { "メール: $it" }
         val extraUrls = urls.drop(1).map { "URL: $it" }
         val extraPhones = phones.drop(1).map { "電話: $it" } + mobiles.drop(1).map { "携帯: $it" } + faxes.drop(1).map { "FAX: $it" }
-        val extraTitles = titles.drop(1)
+
+        address = fixPrefecture(address.replace("|", "").replace("｜", ""))
 
         return ParsedCard(
             name = name,
             nameKana = kana,
             company = company,
             department = depts.joinToString(" "),
-            title = (listOfNotNull(titles.firstOrNull()) + extraTitles).joinToString(" "),
+            title = titles.distinct().joinToString(" "),
             postalCode = postal,
             address = address.trim(),
             phone = phones.firstOrNull().orEmpty(),
@@ -280,6 +308,29 @@ object CardParser {
             .replace('　', ' ')
             .replace(Regex("[ \\t]+"), " ")
             .trim()
+
+    /** 部・課などに「長」がついた役職。「DX推進課長」を部署と役職に分けるのに使う */
+    private val GLUED_UNITS = setOf("課", "部", "室", "本部", "事業部", "局", "係", "支店", "支社", "工場", "店", "所", "班", "センター", "グループ")
+    private val SHORT_CJK = Regex("""^[一-龥々〆ヵヶぁ-ゖァ-ヺー]{1,4}$""")
+
+    /** ロゴの書体で英字の O がカタカナの「ロ」に読まれるのを直す（英字のとなりだけ） */
+    fun fixLatinLookalikes(s: String): String =
+        s.replace(Regex("""(?<=[A-Za-z])ロ|ロ(?=[A-Za-z])"""), "O")
+
+    /** 「石県」のように都道府県名の1文字が抜けたものを直す（「大府市」のような市の名前は直さない） */
+    fun fixPrefecture(address: String): String {
+        if (address.isEmpty() || PREFECTURES.any { address.startsWith(it) }) return address
+        for (p in PREFECTURES) {
+            for (k in 1 until p.length - 1) {
+                val broken = p.removeRange(k, k + 1)
+                if (address.startsWith(broken)) {
+                    val next = address.getOrNull(broken.length)
+                    if (next != null && next !in "市区町村郡") return p + address.substring(broken.length)
+                }
+            }
+        }
+        return address
+    }
 
     private enum class PhoneKind { PHONE, MOBILE, FAX }
 

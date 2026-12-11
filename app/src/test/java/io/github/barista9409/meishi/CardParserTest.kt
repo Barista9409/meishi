@@ -92,4 +92,43 @@ class CardParserTest {
         assertTrue(r.other.contains("メール: b@example.com"))
         assertTrue(r.other.contains("電話: 03-2222-2222"))
     }
+
+    /** 姓と名の間が広く、文字認識で別々の行になった名刺。部署と役職が「〇〇課長 兼」のようにくっついている */
+    @Test fun nameSplitInTwoAndConcurrentPosts() {
+        val r = CardParser.parse(listOf(
+            OcrLine("見本", 60, 100, 380),
+            OcrLine("玲子", 60, 102, 530),
+            OcrLine("博士(工学)", 18, 165, 380),
+            OcrLine("開発統括部", 18, 210, 380),
+            OcrLine("DX推進課長 兼", 18, 235, 380),
+            OcrLine("開発戦略課技術戦略担当課長", 18, 260, 380),
+            OcrLine("SAMPロ株式会社", 25, 350, 380),
+            OcrLine("石県見本市見本町153番地 〒100-0001", 18, 390, 380),
+            OcrLine("TEL(03)1234-5678", 18, 415, 380),
+            OcrLine("E-mail: reiko@example.com", 18, 440, 380),
+            OcrLine("www.example.co.jp", 18, 465, 380),
+        ))
+        assertEquals("見本 玲子", r.name)
+        assertEquals("開発統括部 DX推進課 兼 開発戦略課技術戦略担当", r.department)
+        assertEquals("課長", r.title)
+        assertEquals("SAMPO株式会社", r.company)
+        assertEquals("100-0001", r.postalCode)
+        assertEquals("石川県見本市見本町153番地", r.address)
+        assertEquals("03-1234-5678", r.phone)
+        assertEquals("博士(工学)", r.other)
+    }
+
+    @Test fun gluedDepartmentAndTitle() {
+        val r = CardParser.parse(lines("見本 一郎" to 40, "営業本部長" to 15))
+        assertEquals("営業本部", r.department)
+        assertEquals("本部長", r.title)
+        val r2 = CardParser.parse(lines("見本 一郎" to 40, "第二営業部 部長" to 15))
+        assertEquals("第二営業部", r2.department)
+        assertEquals("部長", r2.title)
+    }
+
+    @Test fun cityStartingLikePrefectureIsKept() {
+        val r = CardParser.parse(lines("見本 一郎" to 40, "大府市見本町1-2-3" to 15))
+        assertEquals("大府市見本町1-2-3", r.address)
+    }
 }

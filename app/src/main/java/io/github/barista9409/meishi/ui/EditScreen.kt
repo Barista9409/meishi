@@ -137,6 +137,11 @@ fun EditScreen(vm: MainViewModel, id: Long, onDone: () -> Unit, onOpen: (Long) -
 
             // 読み取った文字を項目に入れる
             if (c.frontImage != null) {
+                var rereading by remember { mutableStateOf(false) }
+                OutlinedButton(
+                    onClick = { rereading = true; scope.launch { card = vm.reparse(c); rereading = false } },
+                    enabled = !rereading, modifier = Modifier.fillMaxWidth(),
+                ) { Text(if (rereading) "読み取り中…" else "画像から読み取り直す（メモ・タグ・交換日はそのまま）") }
                 if (ocrLines == null) {
                     OutlinedButton(onClick = { scope.launch { ocrLines = vm.ocrLines(c) } }, modifier = Modifier.fillMaxWidth()) {
                         Text("読み取った文字から選んで入れる")

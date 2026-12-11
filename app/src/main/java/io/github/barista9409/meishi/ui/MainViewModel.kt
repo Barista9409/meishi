@@ -165,6 +165,20 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         (front + back).filter { it.isNotBlank() }
     }
 
+    /** 表面の画像をもう一度読み取り、項目を入れ直したものを返す（メモ・タグ・交換日はそのまま） */
+    suspend fun reparse(card: Card): Card = withContext(Dispatchers.IO) {
+        val f = card.frontImage?.let { repo.images.file(it) }
+        if (f == null || !f.exists()) return@withContext card
+        val result = runCatching { ocr.recognize(f) }.getOrNull() ?: return@withContext card
+        val p = CardParser.parse(result.lines)
+        card.copy(
+            name = p.name, nameKana = p.nameKana.ifBlank { card.nameKana }, company = p.company, department = p.department,
+            title = p.title, postalCode = p.postalCode, address = p.address, phone = p.phone, mobile = p.mobile,
+            fax = p.fax, email = p.email, url = p.url, other = p.other,
+            ocrText = listOf(result.fullText, card.ocrText.substringAfter(BACK_MARK, "")).filter { it.isNotBlank() }.joinToString(BACK_MARK),
+        )
+    }
+
     fun save(card: Card, onDone: () -> Unit = {}) {
         viewModelScope.launch { repo.save(card); onDone() }
     }
