@@ -131,4 +131,52 @@ class CardParserTest {
         val r = CardParser.parse(lines("見本 一郎" to 40, "大府市見本町1-2-3" to 15))
         assertEquals("大府市見本町1-2-3", r.address)
     }
+
+    /** ロゴと名前が1行に読まれ、ふりがなが姓と名で分かれ、電話番号に空白が入った名刺 */
+    @Test fun logoOnNameLineAndSplitFurigana() {
+        val r = CardParser.parse(listOf(
+            OcrLine("みほん", 12, 270, 375, 60),
+            OcrLine("ひろゆき", 12, 270, 505, 80),
+            OcrLine("SaMPLE 見本寛之", 45, 290, 80, 520),
+            OcrLine("imagine. change.", 18, 345, 80, 200),
+            OcrLine("リーダー", 18, 390, 365, 80),
+            OcrLine("デジタルサービス営業本部", 18, 420, 365, 250),
+            OcrLine("見本支社 見本営業部 見本LA製造グループ", 18, 450, 365, 400),
+            OcrLine("サンプルジャパン株式会社 見本支社", 20, 490, 365, 320),
+            OcrLine("〒100-0001 東京都千代田区見本1丁目13-22 見本ビル", 16, 520, 365, 450),
+            OcrLine("Tel: 03-1234-56 78 / Tel: 080-1111-2222", 16, 545, 365, 360),
+            OcrLine("Fax: 03-1234-5679", 16, 570, 365, 170),
+            OcrLine("taro_mihon@jp.sample.com", 16, 595, 365, 260),
+            OcrLine("https://www.sample.cojp/", 16, 650, 365, 230),
+            OcrLine("森林認証紙", 12, 680, 95, 80),
+            OcrLine("※弊社よりメール等でお役立ち情報をご提供させて頂く場合がございます。", 10, 682, 310, 520),
+        ))
+        assertEquals("見本 寛之", r.name)
+        assertEquals("みほん ひろゆき", r.nameKana)
+        assertEquals("サンプルジャパン株式会社", r.company)
+        assertEquals("デジタルサービス営業本部 見本支社 見本営業部 見本LA製造グループ", r.department)
+        assertEquals("リーダー", r.title)
+        assertEquals("03-1234-5678", r.phone)
+        assertEquals("080-1111-2222", r.mobile)
+        assertEquals("03-1234-5679", r.fax)
+        assertEquals("https://www.sample.co.jp/", r.url)
+        assertEquals("東京都千代田区見本1丁目13-22 見本ビル", r.address)
+        assertTrue(r.other, !r.other.contains("SaMPLE"))
+        assertTrue(r.other.contains("森林認証紙"))
+    }
+
+    /** 1文字ずつ離して印刷された名前。文字のすき間がいちばん広いところで姓と名に分ける */
+    @Test fun letterSpacedNameSplitByGap() {
+        val r = CardParser.parse(listOf(
+            OcrLine("見 本 一 郎", 40, 100, 100, 300, listOf(0.3f, 0.9f, 0.3f)),
+            OcrLine("株式会社サンプル", 20, 200, 100, 200),
+        ))
+        assertEquals("見本 一郎", r.name)
+    }
+
+    @Test fun companyWithBranchInFront() {
+        val r = CardParser.parse(lines("見本 一郎" to 40, "株式会社サンプル 大阪支店" to 20, "営業部" to 15))
+        assertEquals("株式会社サンプル", r.company)
+        assertEquals("大阪支店 営業部", r.department)
+    }
 }

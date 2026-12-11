@@ -20,7 +20,13 @@ class OcrEngine(private val context: Context) {
         val lines = text.textBlocks.flatMap { block ->
             block.lines.map { line ->
                 val box = line.boundingBox
-                OcrLine(line.text, box?.height() ?: 0, box?.top ?: 0, box?.left ?: 0)
+                val h = box?.height() ?: 0
+                // 1文字ずつの位置から、文字と文字のすき間（文字の高さに対する割合）を出す。姓と名の区切りを見つけるのに使う
+                val symbols = line.elements.flatMap { it.symbols }.filter { it.text.isNotBlank() && it.boundingBox != null }
+                val gaps = if (h > 0 && symbols.size >= 2) symbols.zipWithNext { a, b ->
+                    (b.boundingBox!!.left - a.boundingBox!!.right).toFloat() / h
+                } else emptyList()
+                OcrLine(line.text, h, box?.top ?: 0, box?.left ?: 0, box?.width() ?: 0, gaps)
             }
         }.sortedWith(compareBy({ it.top / 12 }, { it.left }))
         return Result(lines, lines.joinToString("\n") { it.text })

@@ -1,7 +1,15 @@
 package io.github.barista9409.meishi.ocr
 
 /** 文字認識の1行。height は文字の高さ（大きい文字ほど名前らしい） */
-data class OcrLine(val text: String, val height: Int = 0, val top: Int = 0, val left: Int = 0)
+data class OcrLine(
+    val text: String,
+    val height: Int = 0,
+    val top: Int = 0,
+    val left: Int = 0,
+    val width: Int = 0,
+    /** 空白以外の文字どうしのすき間（文字の高さに対する割合）。文字数－1 個 */
+    val gaps: List<Float> = emptyList(),
+)
 
 /** 名刺の文字から読み取った項目 */
 data class ParsedCard(
@@ -95,7 +103,7 @@ object CardParser {
         // メール
         for (i in rest.indices) {
             EMAIL.findAll(rest[i]).toList().forEach { m ->
-                emails += m.value.replace(" ", "")
+                emails += fixJpDomain(m.value.replace(" ", ""))
                 rest[i] = rest[i].replace(m.value, " ")
             }
         }
@@ -104,7 +112,7 @@ object CardParser {
             URL.findAll(rest[i]).toList().forEach { m ->
                 val v = m.value.trimEnd('.', ')', '）')
                 if (v.any { it.isLetter() }) {
-                    urls += v
+                    urls += fixJpDomain(v)
                     rest[i] = rest[i].replace(m.value, " ")
                 }
             }
@@ -150,7 +158,8 @@ object CardParser {
         }
         // 電話番号（ラベルで振り分け）
         for (i in rest.indices) {
-            val line = rest[i]
+            // 「076-233-65 11」のように数字の間に空白が入って読まれることがある（電話のラベルがある行だけつめる）
+            val line = if (PHONE_LABEL.containsMatchIn(rest[i])) rest[i].replace(Regex("""(?<=\d) (?=\d)"""), "") else rest[i]
             var prevEnd = 0
             val matches = PHONE.findAll(line).toList()
             for (m in matches) {
@@ -174,6 +183,7 @@ object CardParser {
 
         // 会社名
         var company = ""
+        var branch = ""
         run {
             var best = -1; var bestScore = 0
             for (i in rest.indices) {
@@ -181,7 +191,9 @@ object CardParser {
                 if (s > bestScore) { bestScore = s; best = i }
             }
             if (best >= 0) {
-                company = fixLatinLookalikes(rest[best].trim())
+                val (c, b) = splitBranch(fixLatinLookalikes(rest[best].trim()))
+                company = c
+                branch = b
                 rest[best] = ""
                 used[best] = true
             }
@@ -231,30 +243,47 @@ object CardParser {
             if (foundTitle || d.isNotEmpty()) rest[i] = line
         }
 
-        // ふりがな（かなだけの行）
+        // ふりがな（かなだけの行）。姓と名で分かれて読まれたら、同じ高さに並んだものをつなげる
         var kana = ""
-        for (i in rest.indices) {
-            val t = rest[i].trim()
-            if (t.length in 2..20 && KANA_ONLY.matches(t) && t.count { it != ' ' } >= 3 && kana.isEmpty()) {
-                kana = t.replace(Regex("\\s+"), " ")
-                rest[i] = ""
+        var kanaGroups = emptyList<String>()
+        var kanaBox: OcrLine? = null
+        run {
+            val kanaIdx = rest.indices.filter { val t = rest[it].trim(); t.length in 2..20 && KANA_ONLY.matches(t) }
+            for (i in kanaIdx) {
+                if (rest[i].isBlank()) continue
+                val a = items[i]
+                val row = kanaIdx.filter { j ->
+                    rest[j].isNotBlank() && (j == i || (a.height > 0 && kotlin.math.abs(items[j].top - a.top) <= a.height * 0.6 &&
+                        kotlin.math.abs(items[j].height - a.height) <= a.height * 0.4))
+                }.sortedBy { items[it].left }
+                val parts = row.flatMap { rest[it].trim().split(Regex("\\s+")) }.filter { it.isNotEmpty() }
+                if (parts.sumOf { it.length } < 3 || parts.size > 4) continue
+                kana = parts.joinToString(" ")
+                kanaGroups = parts
+                kanaBox = a.copy(top = row.minOf { items[it].top }, left = row.minOf { items[it].left })
+                row.forEach { rest[it] = "" }
+                break
             }
         }
 
-        // 名前：名前らしい行のうち文字がいちばん大きいもの
+        // 名前：名前らしいもののうち、ふりがなのすぐ下にあるもの・文字が大きいものを選ぶ
         var name = ""
         run {
-            var best = -1; var bestScore = Int.MIN_VALUE
+            var best = -1; var bestScore = Int.MIN_VALUE; var bestText = ""
             for (i in rest.indices) {
-                val t = rest[i].trim()
-                if (!isNameLike(t)) continue
-                val cjk = CJK_NAME.matches(t)
-                val score = items[i].height * 10 + (if (cjk) 50 else 0) + (if (t.contains(' ')) 5 else 0)
-                if (score > bestScore) { bestScore = score; best = i }
+                val t = nameCandidate(rest[i].trim()) ?: continue
+                val it0 = items[i]
+                var score = it0.height * 10 + (if (CJK_NAME.matches(t)) 50 else 0) + (if (t.contains(' ')) 5 else 0)
+                val k = kanaBox
+                if (k != null && it0.height > 0 && it0.top > k.top && it0.top - (k.top + k.height) < it0.height * 1.5) score += 1000
+                if (NOT_NAME_WORDS.any { t.contains(it) }) score -= 2000
+                if (score > bestScore) { bestScore = score; best = i; bestText = t }
             }
             if (best >= 0) {
-                name = rest[best].trim().replace(Regex("\\s+"), " ")
-                rest[best] = ""
+                val raw = rest[best].trim()
+                name = bestText.replace(Regex("\\s+"), " ")
+                // ロゴなど名前の前にあったものは残す
+                rest[best] = raw.substring(0, maxOf(0, raw.length - spacedTailLength(raw, bestText))).trim()
                 // 姓と名の間が広いと別々の行になる。同じ高さ・同じ大きさで横に並んだ漢字・かなをつなげる
                 val b = items[best]
                 if (b.height > 0 && !name.contains(' ') && SHORT_CJK.matches(name)) {
@@ -271,7 +300,28 @@ object CardParser {
                         rest[partner] = ""
                     }
                 }
+                // 空白のない漢字の名前は、文字のすき間 → ふりがなの長さの割合 の順で姓と名に分ける
+                if (!name.contains(' ') && CJK_ONLY.matches(name) && name.length in 3..6) {
+                    val nonSpace = normalize(items[best].text).count { !it.isWhitespace() }
+                    val g = items[best].gaps
+                    val gaps = if (g.size == nonSpace - 1 && g.size >= name.length - 1) g.takeLast(name.length - 1) else emptyList()
+                    val split = splitByGap(gaps) ?: if (kanaGroups.size == 2) {
+                        val ratio = kanaGroups[0].length.toDouble() / (kanaGroups[0].length + kanaGroups[1].length)
+                        Math.round(name.length * ratio).toInt().coerceIn(1, name.length - 1)
+                    } else null
+                    if (split != null) name = name.substring(0, split) + " " + name.substring(split)
+                }
             }
+        }
+
+        // ロゴ（メール・URL のドメインと同じ英字）はその他に入れない
+        val domainWords = (emails.map { it.substringAfter('@') } + urls.map { it.substringAfter("://").substringBefore('/') })
+            .flatMap { it.lowercase().split('.') }.filter { it.length >= 3 && it !in setOf("www", "com", "net", "org", "info") }.toSet()
+        for (i in rest.indices) {
+            rest[i] = rest[i].split(' ').filterNot { w ->
+                val l = w.lowercase().replace('ロ', 'o')
+                l.length >= 3 && l.all { it in 'a'..'z' } && l in domainWords
+            }.joinToString(" ")
         }
 
         // 残りはその他へ
@@ -289,7 +339,7 @@ object CardParser {
             name = name,
             nameKana = kana,
             company = company,
-            department = depts.joinToString(" "),
+            department = (if (branch.isNotEmpty() && depts.none { it.contains(branch) }) listOf(branch) + depts else depts).joinToString(" "),
             title = titles.distinct().joinToString(" "),
             postalCode = postal,
             address = address.trim(),
@@ -308,6 +358,61 @@ object CardParser {
             .replace('　', ' ')
             .replace(Regex("[ \\t]+"), " ")
             .trim()
+
+    private val PHONE_LABEL = Regex("""(?i)tel|fax|phone|mobile|電話|携帯|(?<![A-Za-z])[TFM]\s*[:：.]""")
+    private val CJK_ONLY = Regex("""^[一-龥々〆ヵヶ]+$""")
+    /** 名前に選ばない言葉（名刺の端に小さく書かれたものなど） */
+    private val NOT_NAME_WORDS = listOf("認証", "再生紙", "古紙", "印刷", "用紙", "非木材", "FSC", "※")
+
+    /** 「co.jp」の点が抜けて「cojp」と読まれたものを直す */
+    fun fixJpDomain(s: String): String = s.replace(Regex("""(?i)\.(co|ne|or|ac|go|ed|lg)jp(?=$|/|[^a-z])"""), ".$1.jp")
+
+    /** 「サンプル株式会社 大阪支店」「株式会社サンプル 大阪支店」の支店・支社を分ける */
+    fun splitBranch(company: String): Pair<String, String> {
+        val branchRe = Regex("""^\S+(?:支社|支店|営業所|事業所|出張所|本社|本店|工場|センター|研究所|オフィス)$""")
+        val sp = company.lastIndexOf(' ')
+        if (sp > 0) {
+            val head = company.substring(0, sp).trim(); val tail = company.substring(sp + 1).trim()
+            if (branchRe.matches(tail) && hasCompanyWord(head)) return head to tail
+        }
+        Regex("""^(\S+?(?:株式会社|有限会社|合同会社))(\S+?(?:支社|支店|営業所|事業所|出張所|工場))$""").find(company)?.let {
+            return it.groupValues[1] to it.groupValues[2]
+        }
+        return company to ""
+    }
+
+    /** 行から名前の部分を取り出す（「見 本 一 郎」のように1文字ずつ離れたもの、ロゴのあとの名前も） */
+    private fun nameCandidate(t: String): String? {
+        if (t.isEmpty()) return null
+        val tokens = t.split(' ')
+        val joined = if (tokens.size >= 3 && tokens.all { it.length == 1 && CJK_ONLY.matches(it) }) tokens.joinToString("") else t
+        if (isNameLike(joined)) return joined
+        // ロゴ（英字）のあとに名前がある行
+        Regex("""^[A-Za-zロ][A-Za-z0-9.&'\-ロ ]*\s+([一-龥々〆ヵヶ](?: ?[一-龥々〆ヵヶぁ-ゖァ-ヺー]){1,6})$""").find(t)?.let {
+            val n = it.groupValues[1]
+            val nt = n.split(' ')
+            val c = if (nt.size >= 3 && nt.all { x -> x.length == 1 }) nt.joinToString("") else n
+            if (isNameLike(c)) return c
+        }
+        return null
+    }
+
+    /** 名前として取り出した部分が、元の行の末尾で何文字ぶん（空白を含む）か */
+    private fun spacedTailLength(raw: String, picked: String): Int {
+        if (raw.replace(" ", "") == picked.replace(" ", "")) return raw.length
+        var need = picked.count { it != ' ' }; var i = raw.length
+        while (i > 0 && need > 0) { i--; if (raw[i] != ' ') need-- }
+        return raw.length - i
+    }
+
+    /** すき間がほかよりはっきり広いところで分ける位置（なければ null） */
+    private fun splitByGap(gaps: List<Float>): Int? {
+        if (gaps.isEmpty()) return null
+        val maxI = gaps.indices.maxBy { gaps[it] }
+        val others = gaps.filterIndexed { i, _ -> i != maxI }
+        val ref = if (others.isEmpty()) 0f else others.sorted()[others.size / 2]
+        return if (gaps[maxI] >= 0.25f && gaps[maxI] >= ref * 1.6f + 0.05f) maxI + 1 else null
+    }
 
     /** 部・課などに「長」がついた役職。「DX推進課長」を部署と役職に分けるのに使う */
     private val GLUED_UNITS = setOf("課", "部", "室", "本部", "事業部", "局", "係", "支店", "支社", "工場", "店", "所", "班", "センター", "グループ")
@@ -339,6 +444,8 @@ object CardParser {
         return when {
             Regex("""fax|ファックス|ファクス|ﾌｧｯｸｽ|(^|[^a-z])f\s*[:.]?\s*$""").containsMatchIn(l) -> PhoneKind.FAX
             Regex("""mobile|mob|cell|携帯|ケータイ|(^|[^a-z])m\s*[:.]?\s*$""").containsMatchIn(l) -> PhoneKind.MOBILE
+            // 070・080・090 で始まる番号は「TEL」と書いてあっても携帯
+            Regex("""^(?:\+81-?)?0?[789]0-""").containsMatchIn(number) -> PhoneKind.MOBILE
             Regex("""tel|phone|電話|代表|直通|(^|[^a-z])[tp]\s*[:.]?\s*$""").containsMatchIn(l) -> PhoneKind.PHONE
             Regex("""^(?:\+81[\s\-]?)?0?[789]0""").containsMatchIn(number) -> PhoneKind.MOBILE
             else -> PhoneKind.PHONE
