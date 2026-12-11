@@ -104,11 +104,12 @@ class MainActivity : FragmentActivity() {
             }
             composable("settings") {
                 SettingsScreen(
-                    vm, onBack = { nav.popBackStack() }, onImport = { nav.navigate("import") },
+                    vm, onBack = { nav.popBackStack() }, onImport = { nav.navigate("import") }, onWantedly = { nav.navigate("wantedly") },
                     onSecurityChanged = ::applySecurity, onUpdateFound = { pendingUpdate = it },
                 )
             }
             composable("import") { ImportScreen(vm, onBack = { nav.popBackStack() }) }
+            composable("wantedly") { io.github.barista9409.meishi.ui.WantedlyScreen(onBack = { nav.popBackStack() }) }
         }
     }
 
