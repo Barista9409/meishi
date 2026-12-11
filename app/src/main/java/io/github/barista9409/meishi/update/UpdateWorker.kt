@@ -62,7 +62,7 @@ class UpdateWorker(context: Context, params: WorkerParameters) : CoroutineWorker
             val pi = PendingIntent.getActivity(context, 1, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
             val n = NotificationCompat.Builder(context, CHANNEL)
                 .setSmallIcon(R.drawable.ic_notification)
-                .setContentTitle("名刺アプリの新しい版 ${info.versionName} があります")
+                .setContentTitle("名刺管理の新しい版 ${info.versionName} があります")
                 .setContentText(info.notes.lineSequence().firstOrNull().orEmpty().ifEmpty { "タップしてアップデート" })
                 .setContentIntent(pi).setAutoCancel(true).build()
             NotificationManagerCompat.from(context).notify(1, n)

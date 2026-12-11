@@ -100,4 +100,4 @@ jobs:
           V=${{ steps.ver.outputs.version }}
           [ -z "$NOTES" ] && NOTES="v$V"
           gh release create "v$V" dist/* --repo "${{ github.repository }}" --target "${{ github.sha }}" \
-            --title "名刺 v$V" --notes "$NOTES" --latest
+            --title "名刺管理 v$V" --notes "$NOTES" --latest
