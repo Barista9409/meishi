@@ -109,7 +109,7 @@ class MainActivity : FragmentActivity() {
                 )
             }
             composable("import") { ImportScreen(vm, onBack = { nav.popBackStack() }) }
-            composable("wantedly") { io.github.barista9409.meishi.ui.WantedlyScreen(onBack = { nav.popBackStack() }) }
+            composable("wantedly") { io.github.barista9409.meishi.ui.WantedlyScreen(vm, onBack = { nav.popBackStack() }) }
         }
     }
 

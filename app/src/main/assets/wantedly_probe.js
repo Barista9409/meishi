@@ -23,7 +23,31 @@
       return 'JSONkeys=' + Object.keys(j).join(',');
     } catch (e) { return 'body' + b.length; }
   };
-  const record = (url, method, body, text) => {
+  // 取り出しに使う生の情報（この端末の中だけで使い、外へは出さない）
+  const raw = { headers: null, credentials: undefined, detailUrl: null, diff: null, ids: new Set(), accountId: null, token: null, imgTpl: null };
+  const keep = (url, method, body, headers, credentials, j) => {
+    let u; try { u = new URL(url, location.href); } catch (e) { return; }
+    if (u.hostname === 'accounts.wantedly.com' && j && j.access_token) raw.token = j.access_token;
+    if (u.hostname !== 'm-api.wantedly.com') return;
+    if (headers && Object.keys(headers).length) { raw.headers = headers; raw.credentials = credentials; }
+    const auth = headers && (headers.Authorization || headers.authorization);
+    if (auth) raw.token = String(auth).replace(/^Bearer\s+/i, '');
+    if (/^\/api\/users\/\d+$/.test(u.pathname)) raw.detailUrl = u.href;
+    if (u.pathname === '/api/account' && j && j.id) raw.accountId = j.id;
+    if (u.pathname === '/api/yashima/users/diff' && method.toUpperCase() === 'POST') {
+      raw.diff = { url: u.href, body, headers, credentials };
+      (j && j.updated_user_ids || []).forEach(id => raw.ids.add(id));
+    }
+    if (u.pathname === '/api/yashima/users' && Array.isArray(j)) j.forEach(x => x && x.id && raw.ids.add(x.id));
+  };
+  const normHeaders = h => {
+    if (!h) return {};
+    if (typeof Headers !== 'undefined' && h instanceof Headers) { const o = {}; h.forEach((v, k) => { o[k] = v; }); return o; }
+    if (Array.isArray(h)) { const o = {}; h.forEach(([k, v]) => { o[k] = v; }); return o; }
+    return Object.assign({}, h);
+  };
+  const record = (url, method, body, text, headers, credentials) => {
+    try { keep(url, method, body, headers, credentials, JSON.parse(text)); } catch (e) {}
     try {
       const j = JSON.parse(text);
       const k = method + ' ' + mask(url) + ' ' + bodyInfo(body);
@@ -36,18 +60,74 @@
     try {
       const req = a[0], o = a[1] || {};
       const url = typeof req === 'string' ? req : (req && req.url) || String(req);
-      r.clone().text().then(t => record(url, o.method || (req && req.method) || 'GET', typeof o.body === 'string' ? o.body : '', t));
+      const hs = Object.assign(normHeaders(req && req.headers), normHeaders(o.headers));
+      r.clone().text().then(t => record(url, o.method || (req && req.method) || 'GET', typeof o.body === 'string' ? o.body : '', t, hs, o.credentials));
     } catch (e) {}
     return r;
   };
   const oo = XMLHttpRequest.prototype.open, os = XMLHttpRequest.prototype.send;
+  const osh = XMLHttpRequest.prototype.setRequestHeader;
+  XMLHttpRequest.prototype.setRequestHeader = function (k, v) { (this.__h = this.__h || {})[k] = v; return osh.call(this, k, v); };
   XMLHttpRequest.prototype.open = function (m, u, ...r) { this.__m = m; this.__u = u; return oo.call(this, m, u, ...r); };
   XMLHttpRequest.prototype.send = function (b) {
-    this.addEventListener('load', () => { try { if (typeof this.responseText === 'string') record(this.__u, this.__m, typeof b === 'string' ? b : '', this.responseText); } catch (e) {} });
+    this.addEventListener('load', () => { try { if (typeof this.responseText === 'string') record(this.__u, this.__m, typeof b === 'string' ? b : '', this.responseText, this.__h || {}, this.withCredentials ? 'include' : undefined); } catch (e) {} });
     return os.call(this, b);
+  };
+  const sleep = ms => new Promise(r => setTimeout(r, ms));
+  const imgInfo = () => {
+    for (const i of document.images) {
+      const src = i.currentSrc || i.src || '';
+      if (/sync\.wantedly\.com\/aux_profiles\/\d+\/card_image/.test(src)) {
+        raw.imgTpl = src;
+        const t = new URL(src).searchParams.get('access_token');
+        if (t && !raw.token) raw.token = t;
+      }
+    }
   };
   window.__wp = {
     count: () => Object.keys(seen).length,
+    /** 取り出しの準備ができたか（人数・詳細の取り方・鍵） */
+    status: () => { imgInfo(); return JSON.stringify({ ids: raw.ids.size - (raw.ids.has(raw.accountId) ? 1 : 0), detail: !!raw.detailUrl, token: !!raw.token, headers: !!raw.headers }); },
+    /** 全員の詳細を1人ずつ取り、アプリ（MeishiBridge）へ渡す */
+    exportAll: async () => {
+      const B = window.MeishiBridge;
+      try {
+        imgInfo();
+        // つながっている人の ID を最初から取り直す（端末に前回の記録があると差分しか来ないため）
+        if (raw.diff) {
+          try {
+            const b = JSON.parse(raw.diff.body || '{}');
+            b.fetched_user_ids = []; b.last_fetched_at = null; b.revision = null;
+            const r = await of(raw.diff.url, { method: 'POST', headers: raw.diff.headers, credentials: raw.diff.credentials, body: JSON.stringify(b) });
+            const j = await r.json();
+            (j.updated_user_ids || []).forEach(id => raw.ids.add(id));
+          } catch (e) { B.log('ID の取り直しに失敗: ' + e); }
+        }
+        if (raw.accountId) raw.ids.delete(raw.accountId);
+        const ids = [...raw.ids];
+        if (!raw.detailUrl) throw new Error('だれか1人の名刺を開いてから押してください');
+        if (!ids.length) throw new Error('名刺の一覧を開いてから押してください');
+        B.begin(ids.length, raw.token || '', raw.imgTpl || '');
+        let fail = 0;
+        for (let i = 0; i < ids.length; i++) {
+          const url = raw.detailUrl.replace(/\/api\/users\/\d+/, '/api/users/' + ids[i]);
+          let ok = false;
+          for (let k = 0; k < 3 && !ok; k++) {
+            try {
+              const r = await of(url, { headers: raw.headers || {}, credentials: raw.credentials });
+              if (r.status === 429) { await sleep(3000 * (k + 1)); continue; }
+              if (!r.ok) throw new Error('HTTP ' + r.status);
+              B.person(await r.text());
+              ok = true;
+            } catch (e) { if (k === 2) B.log(ids[i] + ': ' + e); await sleep(1000); }
+          }
+          if (!ok) fail++;
+          B.fetched(i + 1, ids.length);
+          await sleep(250);
+        }
+        B.end(fail);
+      } catch (e) { B.error(String(e && e.message || e)); }
+    },
     report: () => {
       const globals = {};
       for (const g of ['__NEXT_DATA__', '__APOLLO_STATE__', '__INITIAL_STATE__', '__NUXT__', '__PRELOADED_STATE__']) if (window[g]) globals[g] = shape(window[g]);

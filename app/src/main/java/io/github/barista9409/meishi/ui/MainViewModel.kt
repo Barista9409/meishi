@@ -214,6 +214,52 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         ShotResult(attached, had, noCard, unmatched)
     }
 
+    enum class WantedlyOutcome { ADDED, MERGED, FAILED }
+
+    /**
+     * Wantedly People の1人分（詳細の JSON）を名刺にする。名刺の画像もダウンロードする。
+     * 同じ人がすでにいれば（前に取り込んだ・CSV・撮影）、空いている項目と画像だけを足す
+     */
+    suspend fun importWantedly(json: String, token: String, template: String): Pair<WantedlyOutcome, Boolean> = withContext(Dispatchers.IO) {
+        val p = io.github.barista9409.meishi.importer.Wantedly.parse(json) ?: return@withContext WantedlyOutcome.FAILED to false
+        val existing = repo.getByUid(p.card.uid) ?: repo.findDuplicate(p.card)
+        val needImage = existing?.frontImage == null && p.imageUrl != null
+        val image = if (needImage) downloadImage(p.imageUrl!!, token, template) else null
+        if (existing == null) {
+            repo.add(p.card.copy(frontImage = image))
+            WantedlyOutcome.ADDED to (image != null)
+        } else {
+            val e = existing; val w = p.card
+            fun pick(a: String, b: String) = a.ifBlank { b }
+            repo.save(e.copy(
+                name = pick(e.name, w.name), nameKana = pick(e.nameKana, w.nameKana), company = pick(e.company, w.company),
+                companyKana = pick(e.companyKana, w.companyKana), department = pick(e.department, w.department), title = pick(e.title, w.title),
+                postalCode = pick(e.postalCode, w.postalCode), address = pick(e.address, w.address), phone = pick(e.phone, w.phone),
+                mobile = pick(e.mobile, w.mobile), fax = pick(e.fax, w.fax), email = pick(e.email, w.email),
+                memo = if (w.memo.isNotBlank() && !e.memo.contains(w.memo)) listOf(e.memo, w.memo).filter { it.isNotBlank() }.joinToString("\n") else e.memo,
+                other = if (w.other.isNotBlank() && !e.other.contains(w.other)) listOf(e.other, w.other).filter { it.isNotBlank() }.joinToString("\n") else e.other,
+                frontImage = e.frontImage ?: image,
+            ))
+            WantedlyOutcome.MERGED to (image != null)
+        }
+    }
+
+    private fun downloadImage(url: String, token: String, template: String): String? {
+        for (u in io.github.barista9409.meishi.importer.Wantedly.imageUrls(url, token, template)) {
+            val name = runCatching {
+                val c = java.net.URL(u).openConnection() as java.net.HttpURLConnection
+                c.connectTimeout = 20_000; c.readTimeout = 30_000
+                if (token.isNotEmpty()) c.setRequestProperty("Authorization", "Bearer $token")
+                try {
+                    if (c.responseCode != 200 || c.contentType?.startsWith("image") != true) null
+                    else c.inputStream.use { repo.images.importFrom(it) }
+                } finally { c.disconnect() }
+            }.getOrNull()
+            if (name != null) return name
+        }
+        return null
+    }
+
     fun save(card: Card, onDone: () -> Unit = {}) {
         viewModelScope.launch { repo.save(card); onDone() }
     }

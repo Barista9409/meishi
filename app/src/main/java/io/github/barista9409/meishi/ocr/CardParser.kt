@@ -65,6 +65,32 @@ object CardParser {
         """[^\s]*?(?:本部|事業部|事業本部|部門|部|課|室|局|係|グループ|チーム|センター|支店|支社|営業所|工場|研究所|ユニット|オフィス|Division|Department|Dept\.?|Section|Group|Team|Unit|Office)(?=$|\s)""",
         RegexOption.IGNORE_CASE,
     )
+    /**
+     * 「部署 役職」が1つになった文字列（ほかのサービスの「役職」欄など）を部署と役職に分ける。
+     * 後ろから、役職の言葉で終わる区切りを役職にする
+     */
+    fun splitPosition(s: String): Pair<String, String> {
+        val parts = s.trim().split(Regex("""[\s　]+""")).filter { it.isNotEmpty() }.toMutableList()
+        val titles = ArrayDeque<String>()
+        while (parts.isNotEmpty()) {
+            val t = parts.last()
+            if (TITLES.any { it == t }) { titles.addFirst(t); parts.removeAt(parts.lastIndex); continue }
+            val end = TITLES.filter { it.length >= 2 && t.endsWith(it) }.maxByOrNull { it.length } ?: break
+            val prefix = t.dropLast(end.length)
+            if (Regex("""[部課室局所署科班隊店門]$""").containsMatchIn(prefix)) {
+                // 「営業部長」のような続き書き：部署と役職に分けて終わる
+                parts[parts.lastIndex] = prefix; titles.addFirst(end); break
+            }
+            if (prefix.length >= 2 && end.first() in "部課室局所署科班店") {
+                // 「営業部長」：部署は「営業部」、役職は「部長」と書くのがふつう
+                parts[parts.lastIndex] = prefix + end.first(); titles.addFirst(end); break
+            }
+            if (prefix.length > 2) break
+            titles.addFirst(t); parts.removeAt(parts.lastIndex)
+        }
+        return parts.joinToString(" ") to titles.joinToString(" ")
+    }
+
     private val TITLES = listOf(
         "代表取締役社長", "代表取締役会長", "代表取締役副社長", "代表取締役", "取締役副社長", "専務取締役", "常務取締役",
         "取締役", "執行役員", "上席執行役員", "常務執行役員", "専務執行役員", "執行役", "代表執行役", "監査役",
