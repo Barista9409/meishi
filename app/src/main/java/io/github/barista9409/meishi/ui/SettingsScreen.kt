@@ -57,7 +57,7 @@ import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit, onImport: () -> Unit, onWantedly: () -> Unit, onSecurityChanged: () -> Unit, onUpdateFound: (UpdateInfo?) -> Unit) {
+fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit, onImport: () -> Unit, onWantedly: () -> Unit, onWantedlyDelete: () -> Unit, onSecurityChanged: () -> Unit, onUpdateFound: (UpdateInfo?) -> Unit) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val settings = vm.settings
@@ -197,7 +197,8 @@ fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit, onImport: () -> Unit, 
             }
 
             Section("取り込み")
-            ClickRow("Wantedly People から移す", "アプリの中で Wantedly（Web 版）にログインして調べる（スマホだけでできます）", onWantedly)
+            ClickRow("Wantedly People から取り込む", "アプリの中で Wantedly にログインし、全員の情報と名刺の画像を取り込みます（何度でも。足りない人だけ足します）", onWantedly)
+            ClickRow("Wantedly People のデータを削除", "Wantedly に残った名刺のデータを消します（準備中）", onWantedlyDelete)
             ClickRow("ほかのサービスから取り込む", "Wantedly People などの CSV、vCard（.vcf）、CSV と画像の zip", onImport)
             ClickRow("バックアップから復元", "このアプリで保存したバックアップ（zip）") { restore.launch(arrayOf("application/zip", "application/octet-stream", "*/*")) }
 

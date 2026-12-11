@@ -62,7 +62,7 @@ import org.json.JSONObject
 @SuppressLint("SetJavaScriptEnabled", "JavascriptInterface")
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun WantedlyScreen(vm: MainViewModel, onBack: () -> Unit) {
+fun WantedlyScreen(vm: MainViewModel, deleteMode: Boolean = false, onBack: () -> Unit) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val probe = remember { ctx.assets.open("wantedly_probe.js").bufferedReader().use { it.readText() } }
@@ -147,7 +147,7 @@ fun WantedlyScreen(vm: MainViewModel, onBack: () -> Unit) {
 
     Scaffold(topBar = {
         TopAppBar(
-            title = { Text("Wantedly から移す") },
+            title = { Text(if (deleteMode) "Wantedly のデータを削除" else "Wantedly から取り込む") },
             navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "戻る") } },
             actions = {
                 Box {
@@ -176,7 +176,9 @@ fun WantedlyScreen(vm: MainViewModel, onBack: () -> Unit) {
         Column(Modifier.fillMaxSize().padding(pad)) {
             Surface(color = MaterialTheme.colorScheme.secondaryContainer) {
                 Column(Modifier.fillMaxWidth().padding(12.dp)) {
-                    val hint = when {
+                    val hint = if (deleteMode) {
+                        "自動で削除する機能は準備中です。準備のため、この画面で Wantedly の名刺をだれか1人だけ削除してから、下の「調べた結果をコピー」を押してください（名前などの値はコピーされません）"
+                    } else when {
                         running && total == 0 -> "つながっている人を数えています…（300人ずつ問い合わせます）"
                         running -> "取り込み中です。この画面を開いたままにしてください（1人1秒ほど）"
                         resultText != null -> resultText!!
@@ -207,12 +209,12 @@ fun WantedlyScreen(vm: MainViewModel, onBack: () -> Unit) {
                     WebView(c).apply {
                         settings.javaScriptEnabled = true
                         settings.domStorageEnabled = true
-                        settings.loadWithOverviewMode = true
                         settings.useWideViewPort = true
                         settings.builtInZoomControls = true
                         settings.displayZoomControls = false
-                        // パソコン版の画面を出す。「wv」の付かない名乗りにして、Google などのログインも通るようにする
-                        settings.userAgentString = DESKTOP_UA
+                        // スマホの Chrome と同じ名乗りにする（スマホ版の画面が出る。「wv」を外して Google などのログインも通るようにする）
+                        settings.userAgentString = android.webkit.WebSettings.getDefaultUserAgent(c)
+                            .replace("; wv)", ")").replace(Regex("""Version/\S+ """), "")
                         CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
                         addJavascriptInterface(bridge, "MeishiBridge")
                         val docStart = WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)
@@ -233,6 +235,20 @@ fun WantedlyScreen(vm: MainViewModel, onBack: () -> Unit) {
                 onRelease = { it.destroy(); web = null },
             )
             Row(Modifier.fillMaxWidth().navigationBarsPadding().padding(8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (deleteMode) {
+                    Button(onClick = {
+                        web?.evaluateJavascript("(window.__wp ? __wp.report() : '')") { r ->
+                            val text = runCatching { org.json.JSONArray("[$r]").getString(0) }.getOrDefault("")
+                            if (text.isBlank()) {
+                                Toast.makeText(ctx, "まだ何も記録できていません。ページを読み込み直してください", Toast.LENGTH_LONG).show()
+                            } else {
+                                ctx.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("調べた結果", text))
+                                Toast.makeText(ctx, "コピーしました（${text.length} 文字）", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    }, modifier = Modifier.weight(1f)) { Text("調べた結果をコピー") }
+                    return@Row
+                }
                 Button(
                     onClick = {
                         val w = web ?: return@Button
@@ -252,4 +268,3 @@ fun WantedlyScreen(vm: MainViewModel, onBack: () -> Unit) {
 }
 
 private const val START_URL = "https://people.wantedly.com/login"
-private const val DESKTOP_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
