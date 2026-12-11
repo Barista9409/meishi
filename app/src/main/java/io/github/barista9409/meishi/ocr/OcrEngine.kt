@@ -16,6 +16,10 @@ class OcrEngine(private val context: Context) {
 
     suspend fun recognize(file: File): Result {
         val bmp = BitmapFactory.decodeFile(file.path) ?: return Result(emptyList(), "")
+        return recognize(bmp)
+    }
+
+    suspend fun recognize(bmp: android.graphics.Bitmap): Result {
         val text = recognizer.process(InputImage.fromBitmap(bmp, 0)).await()
         val lines = text.textBlocks.flatMap { block ->
             block.lines.map { line ->

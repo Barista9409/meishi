@@ -16,6 +16,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.ArrowDropDown
@@ -74,6 +76,24 @@ fun ImportScreen(vm: MainViewModel, onBack: () -> Unit) {
 
     DisposableEffect(Unit) { onDispose { runner.cleanup() } }
 
+    var replaceShots by remember { mutableStateOf(false) }
+    var shotProgress by remember { mutableStateOf<Pair<Int, Int>?>(null) }
+    var shotResult by remember { mutableStateOf<String?>(null) }
+    val shotPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris ->
+        if (uris.isEmpty()) return@rememberLauncherForActivityResult
+        shotResult = null; shotProgress = 0 to uris.size
+        scope.launch {
+            val r = vm.attachScreenshots(uris, replaceShots) { i, n -> shotProgress = i to n }
+            shotProgress = null
+            shotResult = buildString {
+                append("${r.attached} 人に名刺の画像をつけました。")
+                if (r.alreadyHad > 0) append("\n${r.alreadyHad} 人はすでに画像があったのでそのままにしました。")
+                if (r.unmatched > 0) append("\n${r.unmatched} 枚は誰の名刺か決められませんでした（先に CSV を取り込んだか、名前が画面に写っているか確かめてください）。")
+                if (r.noCard > 0) append("\n${r.noCard} 枚は名刺の部分が見つかりませんでした（名刺をタップして大きく表示した画面を撮ってください）。")
+            }
+        }
+    }
+
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri ?: return@rememberLauncherForActivityResult
         error = null; result = null; source = null; pickedUri = uri
@@ -122,15 +142,15 @@ fun ImportScreen(vm: MainViewModel, onBack: () -> Unit) {
         Column(Modifier.fillMaxSize().padding(pad)) {
             val s = source
             if (s == null) {
-                Column(Modifier.padding(16.dp)) {
+                Column(Modifier.padding(16.dp).verticalScroll(rememberScrollState())) {
                     Text("Wantedly People から移すとき", style = MaterialTheme.typography.titleMedium)
                     Spacer(Modifier.height(4.dp))
                     Text(
                         "1. パソコンで Wantedly People（Web 版）を開き、名刺データを CSV でダウンロードする\n" +
                             "2. その CSV をこの端末に入れる（Google ドライブ・USB・メールで自分あてなど）\n" +
                             "3. 下の「ファイルを選ぶ」で CSV を選ぶ。列の対応を確かめて取り込む\n" +
-                            "4. 名刺の画像も移すときは、CSV と画像ファイルを1つの zip にまとめて選ぶ（CSV の画像の列のファイル名と結びつけます）\n" +
-                            "5. 件数と中身を確かめてから解約する",
+                            "4. 件数と中身を確かめる。名刺の画像は下の「画面写真から名刺の画像をつける」で移す\n" +
+                            "5. 全員の画像がついたのを確かめてから解約する",
                         style = MaterialTheme.typography.bodyMedium,
                     )
                     Spacer(Modifier.height(8.dp))
@@ -147,6 +167,31 @@ fun ImportScreen(vm: MainViewModel, onBack: () -> Unit) {
                         Text("取り込み中… $i / $n", Modifier.padding(top = 12.dp))
                         LinearProgressIndicator(progress = { if (n > 0) i.toFloat() / n else 0f }, modifier = Modifier.fillMaxWidth())
                     }
+
+                    Spacer(Modifier.height(24.dp))
+                    HorizontalDivider()
+                    Spacer(Modifier.height(16.dp))
+                    Text("画面写真から名刺の画像をつける", style = MaterialTheme.typography.titleMedium)
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        "Wantedly People の CSV には名刺の画像が入りません。次の手順で画像を移せます。\n" +
+                            "1. 先に CSV を取り込んでおく\n" +
+                            "2. Wantedly People のアプリで名刺を開き、名刺の画像をタップして大きく表示する\n" +
+                            "3. その画面のスクリーンショットを撮る（1人1枚。続けて何人分でも）\n" +
+                            "4. 下のボタンでスクリーンショットをまとめて選ぶ\n" +
+                            "名刺の部分だけを切り出し、画面の名前・メール・電話番号で誰の名刺かを決めてつけます。",
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.clickable { replaceShots = !replaceShots }) {
+                        Checkbox(replaceShots, { replaceShots = it }); Text("画像がすでにある名刺も入れ替える")
+                    }
+                    Button(onClick = { shotPicker.launch("image/*") }, enabled = progress == null && shotProgress == null) { Text("スクリーンショットを選ぶ") }
+                    shotProgress?.let { (i, n) ->
+                        Text("切り出し中… $i / $n", Modifier.padding(top = 12.dp))
+                        LinearProgressIndicator(progress = { if (n > 0) i.toFloat() / n else 0f }, modifier = Modifier.fillMaxWidth())
+                    }
+                    shotResult?.let { Text(it, modifier = Modifier.padding(top = 12.dp), style = MaterialTheme.typography.bodyLarge) }
+                    Spacer(Modifier.height(32.dp))
                 }
                 return@Column
             }

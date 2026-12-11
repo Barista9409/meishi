@@ -179,6 +179,41 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         )
     }
 
+    data class ShotResult(val attached: Int, val alreadyHad: Int, val noCard: Int, val unmatched: Int)
+
+    /**
+     * ほかの名刺アプリで名刺を大きく表示した画面の写真から、名刺の画像だけを切り出して、登録ずみの名刺につける。
+     * どの人かは画面の文字（名前・メール・電話）で決める。replace が false なら、画像がすでにある名刺はそのまま
+     */
+    suspend fun attachScreenshots(uris: List<Uri>, replace: Boolean, onProgress: (Int, Int) -> Unit): ShotResult = withContext(Dispatchers.IO) {
+        var attached = 0; var had = 0; var noCard = 0; var unmatched = 0
+        val cards = repo.getAll().toMutableList()
+        uris.forEachIndexed { i, uri ->
+            onProgress(i, uris.size)
+            val bmp = runCatching {
+                getApplication<Application>().contentResolver.openInputStream(uri)?.use { android.graphics.BitmapFactory.decodeStream(it) }
+            }.getOrNull()
+            if (bmp == null) { noCard++; return@forEachIndexed }
+            val px = IntArray(bmp.width * bmp.height).also { bmp.getPixels(it, 0, bmp.width, 0, 0, bmp.width, bmp.height) }
+            val box = io.github.barista9409.meishi.importer.Screenshot.findCard(px, bmp.width, bmp.height)
+            if (box == null) { noCard++; return@forEachIndexed }
+            val text = runCatching { ocr.recognize(bmp).fullText }.getOrDefault("")
+            val card = io.github.barista9409.meishi.importer.Screenshot.match(text, cards)
+            if (card == null) { unmatched++; return@forEachIndexed }
+            if (card.frontImage != null && !replace) { had++; return@forEachIndexed }
+            val crop = android.graphics.Bitmap.createBitmap(bmp, box.left, box.top, box.width, box.height)
+            val name = repo.images.save(crop)
+            val cardText = runCatching { ocr.recognize(crop).fullText }.getOrDefault("")
+            repo.images.delete(card.frontImage)
+            val updated = card.copy(frontImage = name, ocrText = card.ocrText.ifBlank { cardText })
+            repo.save(updated)
+            cards[cards.indexOfFirst { it.id == card.id }] = updated
+            attached++
+        }
+        onProgress(uris.size, uris.size)
+        ShotResult(attached, had, noCard, unmatched)
+    }
+
     fun save(card: Card, onDone: () -> Unit = {}) {
         viewModelScope.launch { repo.save(card); onDone() }
     }

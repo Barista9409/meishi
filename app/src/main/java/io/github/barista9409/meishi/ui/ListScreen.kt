@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Sort
@@ -43,7 +44,6 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.SnackbarHost
@@ -52,6 +52,8 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextField
+import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -130,17 +132,21 @@ fun ListScreen(
         Column(Modifier.fillMaxSize().padding(top = pad.calculateTopPadding())) {
             // 検索欄
             Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                OutlinedTextField(
+                TextField(
                     value = filter.query,
                     onValueChange = { vm.filter.value = filter.copy(query = it) },
                     modifier = Modifier.weight(1f),
-                    placeholder = { Text("名前・会社・電話・メモで検索") },
+                    placeholder = { Text("名刺を探す") },
                     leadingIcon = { Icon(Icons.Default.Search, null) },
                     trailingIcon = {
                         if (filter.query.isNotEmpty()) IconButton(onClick = { vm.filter.value = filter.copy(query = "") }) { Icon(Icons.Default.Clear, "消す") }
                     },
                     singleLine = true,
                     shape = RoundedCornerShape(28.dp),
+                    colors = TextFieldDefaults.colors(
+                        focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent,
+                        focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh, unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    ),
                 )
                 Box {
                     IconButton(onClick = { sortMenu = true }) { Icon(Icons.AutoMirrored.Filled.Sort, "並び替え") }
@@ -221,8 +227,8 @@ private fun CardList(cards: List<Card>, sort: SortOrder, filter: Filter, onOpen:
                 stickyHeader(key = "h_$header") {
                     Text(
                         header,
-                        Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainer).padding(horizontal = 16.dp, vertical = 6.dp),
-                        style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary,
+                        Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface).padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 4.dp),
+                        style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             }
@@ -232,7 +238,9 @@ private fun CardList(cards: List<Card>, sort: SortOrder, filter: Filter, onOpen:
 }
 
 private fun headerOf(c: Card, sort: SortOrder): String = when (sort) {
-    SortOrder.MET_DESC, SortOrder.MET_ASC -> Calendar.getInstance().apply { timeInMillis = c.metAt }.let { "${it.get(Calendar.YEAR)}年${it.get(Calendar.MONTH) + 1}月" }
+    SortOrder.MET_DESC, SortOrder.MET_ASC -> Calendar.getInstance().apply { timeInMillis = c.metAt }.let {
+        "%d/%02d/%02d".format(it.get(Calendar.YEAR), it.get(Calendar.MONTH) + 1, it.get(Calendar.DAY_OF_MONTH))
+    }
     SortOrder.NAME -> Normalizer.indexLabel(c.sortName)
     SortOrder.COMPANY -> c.company.ifBlank { "（会社名なし）" }
     SortOrder.UPDATED -> ""
@@ -245,22 +253,29 @@ fun CardRow(card: Card, onOpen: (Long) -> Unit) {
         Modifier.fillMaxWidth().clickable { onOpen(card.id) }.padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(Modifier.width(96.dp).aspectRatio(91f / 55f).clip(RoundedCornerShape(6.dp)).background(MaterialTheme.colorScheme.surfaceVariant)) {
-            card.frontImage?.let { CardImage(java.io.File(ctx.filesDir, "cards/$it"), Modifier.fillMaxSize(), ContentScale.Crop) }
+        // 名刺の画像を丸く切り抜いて見せる
+        Box(Modifier.size(60.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceVariant), contentAlignment = Alignment.Center) {
+            val img = card.frontImage
+            if (img != null) CardImage(java.io.File(ctx.filesDir, "cards/$img"), Modifier.fillMaxSize(), ContentScale.Crop)
+            else Text(card.displayName.take(1), style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        Spacer(Modifier.width(12.dp))
+        Spacer(Modifier.width(16.dp))
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(card.displayName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, false))
-                if (card.favorite) Icon(Icons.Default.Star, "お気に入り", Modifier.size(16.dp).padding(start = 2.dp), tint = Color(0xFFF2B01E))
+                Text(card.displayName, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, false))
+                if (card.favorite) Icon(Icons.Default.Star, "お気に入り", Modifier.size(18.dp).padding(start = 2.dp), tint = Color(0xFFF2B01E))
                 if (card.needsReview) { Spacer(Modifier.width(6.dp)); Badge(containerColor = MaterialTheme.colorScheme.tertiary) { Text("要確認") } }
             }
-            if (card.company.isNotBlank()) Text(card.company, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            val sub = listOf(card.department, card.title).filter { it.isNotBlank() }.joinToString(" ")
-            if (sub.isNotBlank()) Text(sub, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(formatDate(card.metAt), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            val sub = affiliation(card)
+            if (sub.isNotBlank()) Text(sub, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
+}
+
+/** 「会社, 部署 役職」の1行 */
+fun affiliation(c: Card): String {
+    val post = listOf(c.department, c.title).filter { it.isNotBlank() }.joinToString(" ")
+    return listOf(c.company, post).filter { it.isNotBlank() }.joinToString(", ")
 }
 
 @Composable
