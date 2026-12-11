@@ -153,6 +153,8 @@ class MainActivity : FragmentActivity() {
         super.onStart()
         // 1分以上ほかのアプリにいたら、もう一度ロックする
         if (vm.settings.appLock && backgroundSince > 0 && SystemClock.elapsedRealtime() - backgroundSince > 60_000) locked = true
+        // 画面に戻ったら GitHub の変更を受け取る（起動したときは MeishiApp でも呼ぶが、同期中なら重ねない）
+        io.github.barista9409.meishi.sync.SyncWorker.runNow(this)
     }
 
     override fun onNewIntent(intent: Intent) {

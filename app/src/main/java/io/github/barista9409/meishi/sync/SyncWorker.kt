@@ -15,7 +15,7 @@ import java.util.Date
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 
-/** GitHub との同期。アプリを開いたとき・名刺を変えた少しあと・1時間ごと */
+/** GitHub との同期。アプリを開いたとき（画面に戻ったときも）・名刺を変えた少しあと・15分ごと */
 class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
         val ok = run(applicationContext)
@@ -30,6 +30,10 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         /** 同期の途中で名刺が変わったら、終わる前にもう1回まわす */
         @Volatile private var dirty = false
 
+        /** 同期している最中の進み具合（設定の画面に出す）。していないときは null */
+        @Volatile var status: String? = null
+            private set
+
         suspend fun run(context: Context): Boolean {
             val s = SyncSettings(context)
             if (!s.configured) return true
@@ -38,12 +42,13 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
             val start = System.currentTimeMillis()
             val total = SyncEngine.Round()
             val time = { SimpleDateFormat("yyyy/MM/dd HH:mm", Locale.JAPAN).format(Date()) }
+            status = "同期しています…"
             return try {
                 var rounds = 0
                 var conflicts = 0
                 while (true) {
                     dirty = false
-                    val r = try { engine.syncOnce(gh) } catch (e: GitHub.HttpError) {
+                    val r = try { engine.syncOnce(gh) { status = "同期しています…（$it）" } } catch (e: GitHub.HttpError) {
                         // ほかから先に書き込まれていたら読み直してやり直す
                         if (e.code == 422 && conflicts < 5) { conflicts++; continue } else throw e
                     }
@@ -68,6 +73,8 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
             } catch (e: Exception) {
                 s.lastResult = "${time()} に同期できませんでした：${e.message ?: e.javaClass.simpleName}"
                 false
+            } finally {
+                status = null
             }
         }
 
@@ -77,7 +84,7 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
             val wm = WorkManager.getInstance(context)
             if (!SyncSettings(context).configured) { wm.cancelUniqueWork(PERIODIC); return }
             wm.enqueueUniquePeriodicWork(PERIODIC, ExistingPeriodicWorkPolicy.UPDATE,
-                PeriodicWorkRequestBuilder<SyncWorker>(1, TimeUnit.HOURS).setConstraints(network).build())
+                PeriodicWorkRequestBuilder<SyncWorker>(15, TimeUnit.MINUTES).setConstraints(network).build())
         }
 
         fun runNow(context: Context) {
@@ -87,12 +94,12 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
                 OneTimeWorkRequestBuilder<SyncWorker>().setConstraints(network).build())
         }
 
-        /** 名刺を変えたら、少し待ってから送る（続けて変えたときにまとめるため） */
+        /** 名刺を変えたら、少し待ってから送る（続けて変えたときにまとめるため。待つのは数秒） */
         fun requestSoon(context: Context) {
             if (!SyncSettings(context).configured) return
             dirty = true
             WorkManager.getInstance(context).enqueueUniqueWork(SOON, ExistingWorkPolicy.KEEP,
-                OneTimeWorkRequestBuilder<SyncWorker>().setConstraints(network).setInitialDelay(20, TimeUnit.SECONDS).build())
+                OneTimeWorkRequestBuilder<SyncWorker>().setConstraints(network).setInitialDelay(5, TimeUnit.SECONDS).build())
         }
     }
 }

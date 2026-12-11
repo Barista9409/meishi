@@ -68,13 +68,20 @@ fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit, onImport: () -> Unit, 
     var syncRepo by remember { mutableStateOf(sync.repo) }
     var syncResult by remember { mutableStateOf(sync.lastResult) }
     var syncEdit by remember { mutableStateOf(false) }
+    // 押してから同期が始まるまでの間（始まったら SyncWorker.status に進み具合が入る）
     var syncing by remember { mutableStateOf(false) }
-    // 同期の結果は裏で書き換わるので、ときどき読み直す
+    var syncStatus by remember { mutableStateOf(io.github.barista9409.meishi.sync.SyncWorker.status) }
+    // 同期の進み具合と結果は裏で書き換わるので、ときどき読み直す
     LaunchedEffect(Unit) {
+        var waited = 0
         while (true) {
-            kotlinx.coroutines.delay(1500)
+            kotlinx.coroutines.delay(700)
+            syncStatus = io.github.barista9409.meishi.sync.SyncWorker.status
             val now = sync.lastResult
             if (now != syncResult) { syncResult = now; syncing = false }
+            // 始まらないまま（通信できないなど）なら、表示を戻す
+            if (syncing && syncStatus == null) { waited += 700; if (waited > 15_000) { syncing = false; waited = 0 } } else waited = 0
+            if (syncStatus != null) syncing = false
         }
     }
     var busy by remember { mutableStateOf<String?>(null) }
@@ -219,10 +226,10 @@ fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit, onImport: () -> Unit, 
             ClickRow(
                 if (syncRepo.isEmpty()) "同期の設定" else "同期先 → $syncRepo",
                 if (syncRepo.isEmpty()) "名刺のデータと画像を、あなたの GitHub の非公開リポジトリと同期します。Claude に写真を送って登録したり、データを整理してもらったりできます"
-                else "名刺を変えると少しあとに送ります。アプリを開いたときと1時間ごとに受け取ります",
+                else "名刺を変えると数秒あとに送ります。アプリを開いたときと15分ごとに受け取ります",
             ) { syncEdit = true }
             if (syncRepo.isNotEmpty()) {
-                ClickRow(if (syncing) "同期しています…" else "今すぐ同期", syncResult.ifEmpty { null }) {
+                ClickRow(syncStatus ?: if (syncing) "同期を始めています…" else "今すぐ同期", syncResult.ifEmpty { null }) {
                     syncing = true; io.github.barista9409.meishi.sync.SyncWorker.runNow(ctx)
                 }
             }

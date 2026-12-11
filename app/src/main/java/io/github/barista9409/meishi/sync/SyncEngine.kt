@@ -4,8 +4,14 @@ import android.content.Context
 import io.github.barista9409.meishi.backup.Backup
 import io.github.barista9409.meishi.data.Card
 import io.github.barista9409.meishi.data.CardRepository
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
 import org.json.JSONObject
 import java.io.File
 
@@ -42,9 +48,10 @@ class SyncEngine(private val context: Context) {
     /** リポジトリを変えたときは、前の記録を捨てる（別のリポジトリの状態で端末の名刺を消さないため） */
     fun reset() { stateFile.delete() }
 
-    /** 1回分。通信や時間の都合で残ったものがあれば more = true */
-    suspend fun syncOnce(gh: GitHub): Round = lock.withLock {
+    /** 1回分。通信や時間の都合で残ったものがあれば more = true。progress には進み具合の文を渡す */
+    suspend fun syncOnce(gh: GitHub, progress: (String) -> Unit = {}): Round = lock.withLock {
         val r = Round()
+        progress("GitHub を確かめています")
         val head = gh.head()
         val tree = gh.tree(head.tree)
         val remoteUids0 = tree.keys.filter { it.startsWith(CARDS) && it.endsWith(".json") }
@@ -62,21 +69,44 @@ class SyncEngine(private val context: Context) {
         var downloads = DOWNLOADS_PER_ROUND
         var uploads = UPLOADS_PER_ROUND
 
+        // 受け取る名刺は、まとめて同時に取りに行く（1枚ずつだと数百枚で何分もかかる）
+        val needed = uids.filter { uid ->
+            SyncPlan.decide(tree["$CARDS$uid.json"], locals[uid]?.updatedAt, state[uid]).let { it == SyncPlan.Action.PULL || it == SyncPlan.Action.BOTH }
+        }
+        val fetch = needed.take(CARDS_PER_ROUND)
+        if (fetch.size < needed.size) r.more = true
+        val fetched = java.util.concurrent.ConcurrentHashMap<String, Card>()
+        if (fetch.isNotEmpty()) {
+            val done = java.util.concurrent.atomic.AtomicInteger()
+            progress("受け取っています 0/${fetch.size}")
+            val gate = Semaphore(PARALLEL)
+            coroutineScope {
+                fetch.map { uid ->
+                    async(Dispatchers.IO) {
+                        gate.withPermit {
+                            fetched[uid] = Backup.fromJson(JSONObject(gh.blob(tree["$CARDS$uid.json"]!!).toString(Charsets.UTF_8)))
+                            progress("受け取っています ${done.incrementAndGet()}/${fetch.size}")
+                        }
+                    }
+                }.awaitAll()
+            }
+        }
+        val fetchSet = fetch.toSet()
+
         for (uid in uids) {
             val path = "$CARDS$uid.json"
             val local = locals[uid]
             val rSha = tree[path]
             var action = SyncPlan.decide(rSha, local?.updatedAt, state[uid])
-            var remoteCard: Card? = null
-            if (action == SyncPlan.Action.BOTH) {
-                remoteCard = Backup.fromJson(JSONObject(gh.blob(rSha!!).toString(Charsets.UTF_8)))
-                action = SyncPlan.resolve(local!!.updatedAt, remoteCard.updatedAt)
-            }
+            // 受け取る分は上でまとめて取ってある。この回に入らなかった分は次の回へ
+            if ((action == SyncPlan.Action.PULL || action == SyncPlan.Action.BOTH) && uid !in fetchSet) continue
+            val remoteCard: Card? = fetched[uid]
+            if (action == SyncPlan.Action.BOTH) action = SyncPlan.resolve(local!!.updatedAt, remoteCard!!.updatedAt)
             when (action) {
                 SyncPlan.Action.NONE -> state[uid] = SyncPlan.Known(rSha!!, local!!.updatedAt)
                 SyncPlan.Action.FORGET -> state.remove(uid)
                 SyncPlan.Action.PULL -> {
-                    val card = (remoteCard ?: Backup.fromJson(JSONObject(gh.blob(rSha!!).toString(Charsets.UTF_8)))).copy(uid = uid)
+                    val card = remoteCard!!.copy(uid = uid)
                     // 画像をそろえる。足りなければ次の回へ
                     var ok = true
                     fun image(name: String?): String? {
@@ -132,6 +162,7 @@ class SyncEngine(private val context: Context) {
         }
 
         if (changes.isNotEmpty()) {
+            progress("送っています（名刺 ${r.pushed}）")
             val msg = "アプリから同期（送った名刺 ${r.pushed}・消した名刺 ${r.deletedRemote}）"
             gh.commit(head, changes, msg)
             afterCommit.forEach { (k, v) -> if (v == null) state.remove(k) else state[k] = v }
@@ -148,6 +179,9 @@ class SyncEngine(private val context: Context) {
         const val IMAGES = "images/"
         private const val DOWNLOADS_PER_ROUND = 60
         private const val UPLOADS_PER_ROUND = 40
+        /** 1回で受け取る名刺の数と、同時に取りに行く数 */
+        private const val CARDS_PER_ROUND = 400
+        private const val PARALLEL = 8
         private val lock = Mutex()
 
         /** リポジトリに置く形。人が読み書きしやすいよう字下げする（検索用の項目は入れない） */
