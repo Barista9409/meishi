@@ -47,6 +47,13 @@ object LabelStyle {
         save()
     }
 
+    /** 見えている並び（list）をこの順にする */
+    fun setOrder(list: List<String>) {
+        val rest = order.filter { it !in list }
+        order.clear(); order += list + rest
+        save()
+    }
+
     fun setColor(name: String, argb: Long?) {
         if (argb == null) colors.remove(name) else colors[name] = argb
         save()

@@ -43,8 +43,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Badge
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.zIndex
+import androidx.compose.material.icons.filled.DragHandle
 import androidx.compose.material.icons.filled.Cake
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Clear
@@ -632,37 +635,26 @@ internal fun LabelPickSheet(labels: Map<String, Int>, selected: String?, c: Ios,
                 fontWeight = if (arranging) FontWeight.SemiBold else FontWeight.Normal)
         }
         Column(Modifier.padding(horizontal = 16.dp).padding(bottom = 32.dp).fillMaxWidth().verticalScroll(rememberScrollState())) {
-            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(c.card)) {
-                val sorted = LabelStyle.sort(labels.keys)
-                val rows = (if (arranging) emptyList() else listOf<String?>(null)) + sorted
+            if (arranging) LabelArrangeList(LabelStyle.sort(labels.keys), c) { coloring = it }
+            else Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(c.card)) {
+                val rows = listOf<String?>(null) + LabelStyle.sort(labels.keys)
                 rows.forEachIndexed { i, key ->
-                    Row(Modifier.fillMaxWidth().clickable(enabled = !arranging) { onPick(key) }.padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 4.dp).heightIn(min = 44.dp),
+                    Row(Modifier.fillMaxWidth().clickable { onPick(key) }.padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 4.dp).heightIn(min = 44.dp),
                         verticalAlignment = Alignment.CenterVertically) {
-                        val dot = key?.let { labelColor(it) } ?: c.sub
-                        if (arranging && key != null) Box(Modifier.size(28.dp).clip(CircleShape).background(dot).clickable { coloring = key }, contentAlignment = Alignment.Center) {
-                            Icon(Icons.Default.Edit, "「$key」の色を変える", Modifier.size(14.dp), tint = Color.White)
-                        } else Box(Modifier.size(12.dp).clip(CircleShape).background(dot))
+                        Box(Modifier.size(12.dp).clip(CircleShape).background(key?.let { labelColor(it) } ?: c.sub))
                         Spacer(Modifier.width(12.dp))
                         Text(key ?: "すべて", Modifier.weight(1f), color = c.label, fontSize = 17.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        if (arranging && key != null) {
-                            val at = sorted.indexOf(key)
-                            Icon(Icons.Default.KeyboardArrowUp, "上へ", Modifier.size(40.dp).clip(CircleShape).clickable(enabled = at > 0) { LabelStyle.move(sorted, key, -1) }.padding(8.dp),
-                                tint = if (at > 0) c.blue else c.line)
-                            Icon(Icons.Default.KeyboardArrowDown, "下へ", Modifier.size(40.dp).clip(CircleShape).clickable(enabled = at < sorted.lastIndex) { LabelStyle.move(sorted, key, 1) }.padding(8.dp),
-                                tint = if (at < sorted.lastIndex) c.blue else c.line)
-                        } else {
-                            (if (key != null) labels[key] else total)?.let { Text("$it", color = c.sub, fontSize = 15.sp) }
-                            Box(Modifier.width(28.dp), contentAlignment = Alignment.CenterEnd) {
-                                if (selected == key) Icon(Icons.Default.Check, "選んでいる", Modifier.size(20.dp), tint = c.blue)
-                            }
-                            if (key != null) Icon(Icons.Default.Edit, "「$key」の名前を変える・消す", Modifier.size(40.dp).clip(CircleShape).clickable { onEdit(key) }.padding(10.dp), tint = c.blue)
-                            else Spacer(Modifier.width(40.dp))
+                        (if (key != null) labels[key] else total)?.let { Text("$it", color = c.sub, fontSize = 15.sp) }
+                        Box(Modifier.width(28.dp), contentAlignment = Alignment.CenterEnd) {
+                            if (selected == key) Icon(Icons.Default.Check, "選んでいる", Modifier.size(20.dp), tint = c.blue)
                         }
+                        if (key != null) Icon(Icons.Default.Edit, "「$key」の名前を変える・消す", Modifier.size(40.dp).clip(CircleShape).clickable { onEdit(key) }.padding(10.dp), tint = c.blue)
+                        else Spacer(Modifier.width(40.dp))
                     }
                     if (i < rows.lastIndex) Box(Modifier.fillMaxWidth().padding(start = 40.dp).height(0.5.dp).background(c.line))
                 }
             }
-            if (arranging) Text("矢印で順番を、丸を押すと色を変えられます。一覧の行でも、この順に左から並びます", Modifier.padding(top = 8.dp, start = 4.dp), color = c.sub, fontSize = 13.sp)
+            if (arranging) Text("右の三本線を長押しして上下に動かすと順番を、丸を押すと色を変えられます。一覧の行でも、この順に左から並びます", Modifier.padding(top = 8.dp, start = 4.dp), color = c.sub, fontSize = 13.sp)
             else {
                 Spacer(Modifier.height(16.dp))
                 Text("＋ 新しい$noun", Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(c.card).clickable(onClick = onNew).padding(16.dp),
@@ -687,6 +679,46 @@ internal fun LabelPickSheet(labels: Map<String, Int>, selected: String?, c: Ios,
             confirmButton = { TextButton(onClick = { LabelStyle.setColor(name, null); coloring = null }) { Text("元の色に戻す") } },
             dismissButton = { TextButton(onClick = { coloring = null }) { Text("やめる") } },
         )
+    }
+}
+
+/** 並べ替え（右の三本線を長押しして上下に動かす）と色（丸を押す） */
+@Composable
+private fun LabelArrangeList(start: List<String>, c: Ios, onColor: (String) -> Unit) {
+    val items = remember(start) { androidx.compose.runtime.mutableStateListOf<String>().apply { addAll(start) } }
+    val rowH = 52.dp
+    val rowPx = with(androidx.compose.ui.platform.LocalDensity.current) { rowH.toPx() }
+    var dragging by remember { mutableStateOf<String?>(null) }
+    var offset by remember { mutableStateOf(0f) }
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(c.card)) {
+        items.forEachIndexed { i, key -> androidx.compose.runtime.key(key) {
+            val lifted = dragging == key
+            Box(Modifier.zIndex(if (lifted) 1f else 0f).graphicsLayer { translationY = if (lifted) offset else 0f }) {
+                Row(Modifier.fillMaxWidth().height(rowH).background(if (lifted) c.fill else c.card).padding(start = 16.dp, end = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(28.dp).clip(CircleShape).background(labelColor(key)).clickable { onColor(key) }, contentAlignment = Alignment.Center) {
+                        Icon(Icons.Default.Edit, "「$key」の色を変える", Modifier.size(14.dp), tint = Color.White)
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Text(key, Modifier.weight(1f), color = c.label, fontSize = 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Icon(Icons.Default.DragHandle, "長押しして上下に動かす", tint = c.sub, modifier = Modifier.size(48.dp).padding(12.dp)
+                        .pointerInput(key) {
+                            detectDragGesturesAfterLongPress(
+                                onDragStart = { dragging = key; offset = 0f },
+                                onDragEnd = { dragging = null; offset = 0f; LabelStyle.setOrder(items.toList()) },
+                                onDragCancel = { dragging = null; offset = 0f; LabelStyle.setOrder(items.toList()) },
+                            ) { change, amount ->
+                                change.consume()
+                                offset += amount.y
+                                val at = items.indexOf(key)
+                                if (offset > rowPx / 2 && at < items.lastIndex) { items.removeAt(at); items.add(at + 1, key); offset -= rowPx }
+                                else if (offset < -rowPx / 2 && at > 0) { items.removeAt(at); items.add(at - 1, key); offset += rowPx }
+                            }
+                        })
+                }
+            }
+            if (i < items.lastIndex) Box(Modifier.fillMaxWidth().padding(start = 56.dp).height(0.5.dp).background(c.line))
+        } }
     }
 }
 
