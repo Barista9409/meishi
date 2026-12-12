@@ -86,11 +86,10 @@ class ContactsReader(private val context: Context) {
         // 所属先・最初の電話・最初のメール・名刺の印・よみ
         val company = mutableMapOf<Long, String>(); val phone = mutableMapOf<Long, String>(); val email = mutableMapOf<Long, String>()
         val card = mutableMapOf<Long, String>(); val extra = mutableMapOf<Long, StringBuilder>()
-        val labelTitles = Labels(context).titles(); val labels = mutableMapOf<Long, MutableSet<String>>()
+        val labels = mutableMapOf<Long, MutableSet<String>>()
         cr.query(Data.CONTENT_URI, arrayOf(Data.CONTACT_ID, Data.MIMETYPE, Data.DATA1, Data.DATA9),
-            "${Data.MIMETYPE} IN (?,?,?,?,?,?) AND $NOT_EXCLUDED",
-            arrayOf(Organization.CONTENT_ITEM_TYPE, Phone.CONTENT_ITEM_TYPE, Email.CONTENT_ITEM_TYPE, Note.CONTENT_ITEM_TYPE, StructuredName.CONTENT_ITEM_TYPE,
-                GroupMembership.CONTENT_ITEM_TYPE), null)?.use { c ->
+            "${Data.MIMETYPE} IN (?,?,?,?,?) AND $NOT_EXCLUDED",
+            arrayOf(Organization.CONTENT_ITEM_TYPE, Phone.CONTENT_ITEM_TYPE, Email.CONTENT_ITEM_TYPE, Note.CONTENT_ITEM_TYPE, StructuredName.CONTENT_ITEM_TYPE), null)?.use { c ->
             while (c.moveToNext()) {
                 val id = c.getLong(0); val v = c.getString(2).orEmpty()
                 val sb = extra.getOrPut(id) { StringBuilder() }
@@ -98,17 +97,15 @@ class ContactsReader(private val context: Context) {
                     Organization.CONTENT_ITEM_TYPE -> { if (v.isNotBlank()) company.putIfAbsent(id, v); sb.append(' ').append(v) }
                     Phone.CONTENT_ITEM_TYPE -> { phone.putIfAbsent(id, v); sb.append(' ').append(v).append(' ').append(v.filter { it.isDigit() }) }
                     Email.CONTENT_ITEM_TYPE -> { email.putIfAbsent(id, v); sb.append(' ').append(v) }
-                    Note.CONTENT_ITEM_TYPE -> MARK.find(v)?.let { card[id] = it.groupValues[1] }
+                    Note.CONTENT_ITEM_TYPE -> {
+                        MARK.find(v)?.let { card[id] = it.groupValues[1] }
+                        // ラベルはメモのいちばん下のハッシュタグ
+                        Tags.of(v).forEach { t -> labels.getOrPut(id) { sortedSetOf() } += t; sb.append(' ').append(t) }
+                    }
                     // DATA9 = よみ（姓）。よみでも探せるように
                     StructuredName.CONTENT_ITEM_TYPE -> sb.append(' ').append(c.getString(3).orEmpty())
-                    // DATA1 = ラベルの ID
-                    GroupMembership.CONTENT_ITEM_TYPE -> v.toLongOrNull()?.let { labelTitles[it] }?.let { labels.getOrPut(id) { sortedSetOf() } += it; sb.append(' ').append(it) }
                 }
             }
-        }
-        // Google に届くのを待っている新しいラベルも、付いているものとして見せる
-        runCatching { LabelQueue(context).all() }.getOrDefault(emptyList()).forEach { (raw, t) ->
-            contactOfRaw[raw]?.let { id -> labels.getOrPut(id) { sortedSetOf() } += t; extra.getOrPut(id) { StringBuilder() }.append(' ').append(t) }
         }
         val out = mutableListOf<Person>()
         cr.query(Contacts.CONTENT_URI, arrayOf(Contacts._ID, Contacts.LOOKUP_KEY, Contacts.DISPLAY_NAME_PRIMARY, Contacts.SORT_KEY_PRIMARY,
@@ -157,7 +154,7 @@ class ContactsReader(private val context: Context) {
                 }
                 StructuredName.CONTENT_ITEM_TYPE -> if (kana.isEmpty()) kana = listOf(s(StructuredName.PHONETIC_FAMILY_NAME), s(StructuredName.PHONETIC_GIVEN_NAME)).filter { it.isNotBlank() }.joinToString(" ")
                 Organization.CONTENT_ITEM_TYPE -> { if (department.isEmpty()) department = s(Organization.DEPARTMENT); if (title.isEmpty()) title = s(Organization.TITLE) }
-                Note.CONTENT_ITEM_TYPE -> s(Note.NOTE).replace(MARK, "").trim().takeIf { it.isNotBlank() && !it.startsWith("「名刺と連絡先」アプリから") && !it.startsWith("「Contacts」アプリの名刺から") && !it.startsWith("名刺管理アプリから") }?.let { note = it }
+                Note.CONTENT_ITEM_TYPE -> Tags.body(s(Note.NOTE)).replace(MARK, "").trim().takeIf { it.isNotBlank() && !it.startsWith("「名刺と連絡先」アプリから") && !it.startsWith("「Contacts」アプリの名刺から") && !it.startsWith("名刺管理アプリから") }?.let { note = it }
             }
         }
         return Detail(person, kana, department, title, phones, emails, addresses, websites, events, note)

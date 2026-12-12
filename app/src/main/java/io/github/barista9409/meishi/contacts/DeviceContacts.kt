@@ -83,7 +83,6 @@ class DeviceContacts(private val context: Context) {
         cr.query(Contacts.CONTENT_URI, arrayOf(Contacts._ID, Contacts.CONTACT_LAST_UPDATED_TIMESTAMP), null, null, null)?.use { c ->
             while (c.moveToNext()) updated[c.getLong(0)] = c.getLong(1)
         }
-        val groupTitles = userGroups()
         val b = mutableMapOf<Long, Builder>()
         cr.query(
             Data.CONTENT_URI,
@@ -111,12 +110,9 @@ class DeviceContacts(private val context: Context) {
                     Relation.CONTENT_ITEM_TYPE -> s(2).takeIf { it.isNotEmpty() }?.let { x.relations += ContactData.Typed(it, typeName(RELATION_TYPES, n(3)), s(4)) }
                     Nickname.CONTENT_ITEM_TYPE -> if (x.nickname.isEmpty()) x.nickname = s(2)
                     Note.CONTENT_ITEM_TYPE -> if (x.note.isEmpty()) x.note = s(2)
-                    GroupMembership.CONTENT_ITEM_TYPE -> groupTitles[c.getLong(2)]?.let { x.groups += it }
                 }
             }
         }
-        // まだ付けていない（Google に届くのを待っている）ラベルも付いているものとして扱う
-        LabelQueue(context).all().forEach { (raw, t) -> if (raw in raws) b.getOrPut(raw) { Builder() }.groups += t }
         return raws.map { (raw, info) ->
             val x = b[raw] ?: Builder()
             val nm = x.name ?: List(8) { "" }
@@ -127,8 +123,9 @@ class DeviceContacts(private val context: Context) {
                 organizations = x.orgs, phones = x.phones, emails = x.emails, addresses = x.addresses, websites = x.websites,
                 events = x.events, relations = x.relations,
                 // 名刺から入れた連絡先のメモは、アプリの説明だけなので入れない
-                note = if (mark != null) "" else x.note,
-                groups = x.groups.distinct().sorted(), starred = info.third.first, cardUid = mark,
+                // ラベルはメモのいちばん下のハッシュタグ（Google のラベル＝グループは使わない）
+                note = if (mark != null) "" else Tags.body(x.note),
+                groups = Tags.of(x.note).sorted(), starred = info.third.first, cardUid = mark,
                 updatedAt = updated[info.third.second] ?: 0,
             ))
         }
@@ -149,7 +146,6 @@ class DeviceContacts(private val context: Context) {
 
 
     /** 本人が作ったグループ（ID → 名前）。「マイコンタクト」などの決まったグループは除く */
-    private fun userGroups(): Map<Long, String> = Labels.titles(cr)
 
     /** 今ある連絡先のアカウント（フォルダ名 → アカウント）。連絡先がまだないアカウントも、グループがあれば入る */
     fun accounts(): Map<String, Acc> {
@@ -181,38 +177,27 @@ class DeviceContacts(private val context: Context) {
                 .withValue(RawContacts.ACCOUNT_TYPE, acc.type).withValue(RawContacts.ACCOUNT_NAME, acc.name)
                 .withValue(RawContacts.STARRED, if (d.starred) 1 else 0).build(),
         )
-        val later = mutableListOf<String>()
-        ops += rows(acc, d, later) { it.withValueBackReference(Data.RAW_CONTACT_ID, 0) }
+        ops += rows(acc, d) { it.withValueBackReference(Data.RAW_CONTACT_ID, 0) }
         if (acc.type == ContactsSync.GOOGLE) myContacts(acc)?.let { g ->
             ops += ContentProviderOperation.newInsert(Data.CONTENT_URI).withValueBackReference(Data.RAW_CONTACT_ID, 0)
                 .withValue(Data.MIMETYPE, GroupMembership.CONTENT_ITEM_TYPE).withValue(GroupMembership.GROUP_ROW_ID, g).build()
         }
         val res = cr.applyBatch(ContactsContract.AUTHORITY, ops)
-        val raw = ContentUris.parseId(res[0].uri!!)
-        LabelQueue(context).replace(raw, later)
-        if (later.isNotEmpty()) LabelQueue.schedule(context)
-        return raw
+        return ContentUris.parseId(res[0].uri!!)
     }
 
     /** 中身を書き直す（このアプリが扱う項目の行だけ消して入れ直す） */
     fun update(raw: Long, acc: Acc, d: ContactData) {
-        val user = userGroups().keys
+        // Google のラベル（グループ）の入り方には触らない（ラベルはメモのハッシュタグ）
         val ops = arrayListOf(
             ContentProviderOperation.newDelete(Data.CONTENT_URI)
                 .withSelection("${Data.RAW_CONTACT_ID} = ? AND ${Data.MIMETYPE} IN (${WRITTEN.joinToString(",") { "?" }})", arrayOf(raw.toString()) + WRITTEN)
                 .build(),
         )
-        // ラベルは本人が作ったものだけ入れ直す（「マイコンタクト」などはそのまま）
-        if (user.isNotEmpty()) ops += ContentProviderOperation.newDelete(Data.CONTENT_URI)
-            .withSelection("${Data.RAW_CONTACT_ID} = ? AND ${Data.MIMETYPE} = ? AND ${GroupMembership.GROUP_ROW_ID} IN (${user.joinToString(",")})",
-                arrayOf(raw.toString(), GroupMembership.CONTENT_ITEM_TYPE)).build()
-        val later = mutableListOf<String>()
-        ops += rows(acc, d, later) { it.withValue(Data.RAW_CONTACT_ID, raw) }
+        ops += rows(acc, d) { it.withValue(Data.RAW_CONTACT_ID, raw) }
         ops += ContentProviderOperation.newUpdate(ContentUris.withAppendedId(RawContacts.CONTENT_URI, raw))
             .withValue(RawContacts.STARRED, if (d.starred) 1 else 0).build()
         cr.applyBatch(ContactsContract.AUTHORITY, ops)
-        LabelQueue(context).replace(raw, later)
-        if (later.isNotEmpty()) LabelQueue.schedule(context)
     }
 
     fun delete(raw: Long) {
@@ -225,20 +210,7 @@ class DeviceContacts(private val context: Context) {
         arrayOf(acc.type, acc.name, "Contacts"), null,
     )?.use { if (it.moveToFirst()) it.getLong(0) else null }
 
-    /** ラベルの ID。なければ作る */
-    fun group(acc: Acc, title: String): Long {
-        val sel = StringBuilder("${Groups.TITLE} = ? AND ${Labels.USER_GROUP} AND ")
-        val args = mutableListOf(title)
-        if (acc.type == null) sel.append("${Groups.ACCOUNT_TYPE} IS NULL") else { sel.append("${Groups.ACCOUNT_TYPE} = ? AND ${Groups.ACCOUNT_NAME} = ?"); args += acc.type; args += acc.name.orEmpty() }
-        cr.query(Groups.CONTENT_URI, arrayOf(Groups._ID), sel.toString(), args.toTypedArray(), null)?.use { if (it.moveToFirst()) return it.getLong(0) }
-        val v = ContentValues().apply {
-            put(Groups.TITLE, title); put(Groups.GROUP_VISIBLE, 1)
-            put(Groups.ACCOUNT_TYPE, acc.type); put(Groups.ACCOUNT_NAME, acc.name)
-        }
-        return ContentUris.parseId(cr.insert(Groups.CONTENT_URI, v)!!)
-    }
-
-    private fun rows(acc: Acc, d: ContactData, later: MutableList<String>, link: (ContentProviderOperation.Builder) -> ContentProviderOperation.Builder): List<ContentProviderOperation> {
+    private fun rows(acc: Acc, d: ContactData, link: (ContentProviderOperation.Builder) -> ContentProviderOperation.Builder): List<ContentProviderOperation> {
         val out = mutableListOf<ContentProviderOperation>()
         fun row(mime: String, vararg values: Pair<String, Any?>) {
             val b = link(ContentProviderOperation.newInsert(Data.CONTENT_URI)).withValue(Data.MIMETYPE, mime)
@@ -272,13 +244,8 @@ class DeviceContacts(private val context: Context) {
         typed(Website.CONTENT_ITEM_TYPE, Website.URL, WEBSITE_TYPES, d.websites, Website.TYPE, Website.LABEL)
         typed(Event.CONTENT_ITEM_TYPE, Event.START_DATE, EVENT_TYPES, d.events, Event.TYPE, Event.LABEL)
         typed(Relation.CONTENT_ITEM_TYPE, Relation.NAME, RELATION_TYPES, d.relations, Relation.TYPE, Relation.LABEL)
-        if (d.note.isNotBlank()) row(Note.CONTENT_ITEM_TYPE, Note.NOTE to d.note)
-        d.groups.distinct().forEach { title ->
-            // Google にまだ届いていない新しいラベルには、すぐには入れない（入れると Google の同期で人が消える）。LabelQueue で届いてから入れる
-            runCatching { group(acc, title) }.getOrNull()?.let {
-                if (LabelQueue.ready(cr, it)) row(GroupMembership.CONTENT_ITEM_TYPE, GroupMembership.GROUP_ROW_ID to it) else later += title
-            }
-        }
+        // ラベルはメモのいちばん下にハッシュタグで書く（Google のラベル＝グループには書かない）
+        Tags.join(d.note, d.groups).takeIf { it.isNotBlank() }?.let { row(Note.CONTENT_ITEM_TYPE, Note.NOTE to it) }
         return out
     }
 

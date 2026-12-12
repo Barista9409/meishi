@@ -89,6 +89,8 @@ class ContactsRepoSync(private val context: Context) {
             }
             changes += GitHub.Change(RESTORE_FILE, delete = true)
         }
+        // ラベルをメモのハッシュタグへ写してから読む（一度だけ）。写す前に読むと、ラベルが外れたように GitHub へ送ってしまう
+        Labels(context).migrate()
         val raws = device.readAll().filter { settings.accountOn(it.acc.folder, it.acc.isApp) }
         val all = device.accounts()
         val accounts = all.filterValues { settings.accountOn(it.folder, it.isApp) }

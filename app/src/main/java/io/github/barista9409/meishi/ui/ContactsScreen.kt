@@ -176,8 +176,8 @@ fun ContactsScreen(onOpen: (Long) -> Unit, onOpenCard: (String) -> Unit, onSetti
         reload()
         if (canWrite) io.github.barista9409.meishi.sync.SyncWorker.runNow(ctx)
     }
-    // 空になったラベルの片付け（消してよいときだけ消す。ラベルの一覧に出るのは人がいるものだけ）
-    LaunchedEffect(Unit) { withContext(Dispatchers.IO) { runCatching { if (canWrite) { io.github.barista9409.meishi.contacts.LabelQueue(ctx).let { it.flush(); io.github.barista9409.meishi.contacts.LabelQueue.schedule(ctx) }; io.github.barista9409.meishi.contacts.Labels(ctx).sweep() } } } }
+    // 今の Google のラベルを、メモのハッシュタグ（このアプリのラベル）へ写す（一度だけ）
+    LaunchedEffect(Unit) { withContext(Dispatchers.IO) { runCatching { if (canWrite) io.github.barista9409.meishi.contacts.Labels(ctx).migrate() } }; reload() }
     var visibleIds by remember { mutableStateOf(setOf<Long>()) }
     val syncWanted = remember { io.github.barista9409.meishi.sync.SyncSettings(ctx).let { it.configured && it.syncContacts } }
     var query by rememberSaveable { mutableStateOf("") }
@@ -805,7 +805,7 @@ fun ContactDetailScreen(id: Long, onBack: () -> Unit, onOpenCard: (String) -> Un
     var labelSheet by remember { mutableStateOf(false) }
     var allLabels by remember { mutableStateOf(listOf<String>()) }
     val scope = rememberCoroutineScope()
-    LaunchedEffect(version) { allLabels = withContext(Dispatchers.IO) { runCatching { io.github.barista9409.meishi.contacts.Labels(ctx).titles().values.distinct().sorted() }.getOrDefault(emptyList()) } }
+    LaunchedEffect(version) { allLabels = withContext(Dispatchers.IO) { runCatching { io.github.barista9409.meishi.contacts.Labels(ctx).names() }.getOrDefault(emptyList()) } }
     // 編集で連絡先がつながり直すと ID が変わるので、そのときは lookup キーで探し直す
     var currentId by remember(id) { mutableStateOf(id) }
     LaunchedEffect(id, version) {

@@ -137,12 +137,15 @@ class ContactsSync(private val context: Context) {
 
     /** このアプリが書く種類の行だけ消して書き直す（本人が連絡先アプリで足した写真・誕生日などは残す） */
     private fun update(raw: Long, c: Card) {
+        // 本人が付けたラベル（メモのいちばん下のハッシュタグ）は残す
+        val tags = context.contentResolver.query(Data.CONTENT_URI, arrayOf(Note.NOTE), "${Data.RAW_CONTACT_ID} = ? AND ${Data.MIMETYPE} = ?",
+            arrayOf(raw.toString(), Note.CONTENT_ITEM_TYPE), null)?.use { if (it.moveToFirst()) Tags.of(it.getString(0)) else emptyList() }.orEmpty()
         val ops = arrayListOf(
             ContentProviderOperation.newDelete(Data.CONTENT_URI)
                 .withSelection("${Data.RAW_CONTACT_ID} = ? AND ${Data.MIMETYPE} IN (${MANAGED.joinToString(",") { "?" }})", arrayOf(raw.toString()) + MANAGED)
                 .build(),
         )
-        ops += rows(c) { it.withValue(Data.RAW_CONTACT_ID, raw) }
+        ops += rows(c, tags) { it.withValue(Data.RAW_CONTACT_ID, raw) }
         context.contentResolver.applyBatch(ContactsContract.AUTHORITY, ops)
     }
 
@@ -157,7 +160,7 @@ class ContactsSync(private val context: Context) {
         arrayOf(GOOGLE, account, "Contacts"), null,
     )?.use { if (it.moveToFirst()) it.getLong(0) else null }
 
-    private fun rows(c: Card, link: (ContentProviderOperation.Builder) -> ContentProviderOperation.Builder): List<ContentProviderOperation> {
+    private fun rows(c: Card, tags: List<String> = emptyList(), link: (ContentProviderOperation.Builder) -> ContentProviderOperation.Builder): List<ContentProviderOperation> {
         val out = mutableListOf<ContentProviderOperation>()
         fun row(mime: String, vararg values: Pair<String, Any?>) {
             val b = link(ContentProviderOperation.newInsert(Data.CONTENT_URI)).withValue(Data.MIMETYPE, mime)
@@ -193,7 +196,7 @@ class ContactsSync(private val context: Context) {
             )
         }
         splitUrls(c.url).forEach { row(Website.CONTENT_ITEM_TYPE, Website.URL to it, Website.TYPE to Website.TYPE_WORK) }
-        row(Note.CONTENT_ITEM_TYPE, Note.NOTE to "「Contacts」アプリの名刺から入れた連絡先です。直すときはアプリの名刺を直してください（ここで直しても、名刺を直すと上書きされます）\n[meishi:${c.uid}]")
+        row(Note.CONTENT_ITEM_TYPE, Note.NOTE to Tags.join("「Contacts」アプリの名刺から入れた連絡先です。直すときはアプリの名刺を直してください（ここで直しても、名刺を直すと上書きされます）\n[meishi:${c.uid}]", tags))
         return out
     }
 
