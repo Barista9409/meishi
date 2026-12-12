@@ -411,8 +411,43 @@ fun ContactsScreen(onOpen: (Long) -> Unit, onOpenCard: (String) -> Unit, onSetti
             groups.map { (h, list) -> (h to i).also { i += 1 + list.size } }
         }
         // いちばん上でさらに引き下げると同期（くるくるを出す）
-        SyncPullBox(Modifier.fillMaxSize(), onReload = reload) {
+        // GitHub で消された・端末から消えた連絡先の確かめ待ち（通知を見逃しても、一覧のいちばん上で選べる）
+        var pendingDel by remember { mutableStateOf<List<Pair<String, String>>>(emptyList()) }
+        var vanishedDel by remember { mutableStateOf<List<Pair<String, String>>>(emptyList()) }
+        var askVersion by remember { mutableIntStateOf(0) }
+        LaunchedEffect(people, askVersion) {
+            withContext(Dispatchers.IO) {
+                runCatching { io.github.barista9409.meishi.contacts.ContactsRepoSync(ctx).let { pendingDel = it.pending(); vanishedDel = it.vanishedPending() } }
+            }
+        }
+        SyncPullBox(Modifier.fillMaxSize(), onReload = { reload(); askVersion++ }) {
             LazyColumn(state = listState, contentPadding = PaddingValues(bottom = 96.dp)) {
+                if (pendingDel.isNotEmpty() && members == null) item(key = "ask_pending") {
+                    Confirm(c, "GitHub で ${pendingDel.size} 件消されました", "端末からも消してよいか選んでください（消しても「設定」の「最近の変更」から戻せます）", pendingDel.map { it.second },
+                        "残す", {
+                            io.github.barista9409.meishi.contacts.ContactsRepoSync(ctx).rejectPending(); pendingDel = emptyList()
+                            io.github.barista9409.meishi.sync.SyncWorker.runNow(ctx)
+                            Toast.makeText(ctx, "残します。GitHub にも戻します", Toast.LENGTH_SHORT).show()
+                        },
+                        "端末からも消す", {
+                            io.github.barista9409.meishi.contacts.ContactsRepoSync(ctx).approvePending(); pendingDel = emptyList()
+                            io.github.barista9409.meishi.sync.SyncWorker.runNow(ctx)
+                            Toast.makeText(ctx, "消しています。「最近の変更」から戻せます", Toast.LENGTH_SHORT).show()
+                        })
+                }
+                if (vanishedDel.isNotEmpty() && members == null) item(key = "ask_vanished") {
+                    Confirm(c, "端末から ${vanishedDel.size} 件消えました", "GitHub には残してあります", vanishedDel.map { it.second },
+                        "端末に戻す", {
+                            io.github.barista9409.meishi.contacts.ContactsRepoSync(ctx).restoreVanished(); vanishedDel = emptyList()
+                            io.github.barista9409.meishi.sync.SyncWorker.runNow(ctx)
+                            Toast.makeText(ctx, "次の同期で端末に戻します", Toast.LENGTH_SHORT).show()
+                        },
+                        "GitHub からも消す", {
+                            io.github.barista9409.meishi.contacts.ContactsRepoSync(ctx).approveVanished(); vanishedDel = emptyList()
+                            io.github.barista9409.meishi.sync.SyncWorker.runNow(ctx)
+                            Toast.makeText(ctx, "次の同期で GitHub からも消します", Toast.LENGTH_SHORT).show()
+                        })
+                }
                 groups.forEach { (header, list) ->
                     stickyHeader(key = "h_$header") {
                         Text(header, Modifier.fillMaxWidth().background(c.bg).padding(start = 16.dp, top = 6.dp, bottom = 4.dp),

@@ -255,7 +255,7 @@ private fun actionOf(a: String): Pair<String, Color> = when (a) {
 
 /** 確かめ待ちのまとまり（白い角丸） */
 @Composable
-private fun Confirm(c: Ios, title: String, note: String, names: List<String>, first: String, onFirst: () -> Unit, second: String, onSecond: () -> Unit) {
+internal fun Confirm(c: Ios, title: String, note: String, names: List<String>, first: String, onFirst: () -> Unit, second: String, onSecond: () -> Unit) {
     Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp).fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(c.card).padding(16.dp)) {
         Text(title, color = Color(0xFFFF9500), fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
         Text(note, color = c.sub, fontSize = 13.sp)

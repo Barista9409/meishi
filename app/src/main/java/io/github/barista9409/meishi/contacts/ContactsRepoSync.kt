@@ -243,8 +243,22 @@ class ContactsRepoSync(private val context: Context) {
             prefs.edit().putStringSet(DELETED_HERE_IDS, deletedHere - done).putStringSet(VANISHED_OK, keep - done).apply()
         }
 
-        // 消す：1件でも、本人が通知から「消す」を選ぶまで待つ
-        val approved = prefs.getStringSet(APPROVED, emptySet())!!
+        // 消す：1件でも、本人が通知から「消す」を選ぶまで待つ。
+        // ただし AI が本人にチャットで確かめて消したもの（contacts/approved-deletes.json に id がある）は、そのまま端末からも消す
+        // （「最近の変更」に残り30日戻せる。GitHub の履歴にも残る）
+        val chatOk = tree[APPROVED_FILE]?.let { sha ->
+            runCatching {
+                val a = JSONObject(gh.blob(sha).toString(Charsets.UTF_8)).optJSONArray("ids") ?: JSONArray()
+                (0 until a.length()).map { a.getString(it) }.toSet()
+            }.getOrNull()
+        } ?: emptySet()
+        val approved = prefs.getStringSet(APPROVED, emptySet())!! + chatOk
+        // 済んだ id（端末にも GitHub にもない）は approved-deletes.json から外す。空になればファイルごと消す
+        if (tree.containsKey(APPROVED_FILE)) {
+            val left = chatOk.filter { it in devs || it in remote }
+            if (left.toSet() != chatOk || left.isEmpty()) changes += if (left.isEmpty()) GitHub.Change(APPROVED_FILE, delete = true)
+            else GitHub.Change(APPROVED_FILE, content = JSONObject().put("ids", JSONArray(left)).toString(2) + "\n")
+        }
         val now = toDelete.filter { it in approved }.toMutableList()
         val rest = toDelete.filter { it !in approved }
         if (rest.size >= ContactsPlan.CONFIRM_DELETES) {
@@ -440,6 +454,8 @@ class ContactsRepoSync(private val context: Context) {
 
     companion object {
         const val DIR = "contacts/"
+        /** AI が本人にチャットで確かめて消した連絡先の id（{"ids": [...]}）。アプリは端末からもそのまま消し、済んだら外す */
+        const val APPROVED_FILE = "contacts/approved-deletes.json"
         private const val FETCH_PER_ROUND = 300
         private const val PUSH_PER_ROUND = 1500
         private const val STARTED = "started"
