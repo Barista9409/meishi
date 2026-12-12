@@ -623,21 +623,21 @@ internal fun LabelTag(name: String, big: Boolean = false) {
 /** 絞り込むラベルを選ぶ（下から出る縦の一覧）。鉛筆で名前を変える・消す、いちばん下で新しく作る */
 @OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
-internal fun LabelPickSheet(labels: Map<String, Int>, selected: String?, c: Ios, onDismiss: () -> Unit, onEdit: (String) -> Unit, onNew: () -> Unit, noun: String = "ラベル", total: Int? = null, onPick: (String?) -> Unit) {
+internal fun LabelPickSheet(labels: Map<String, Int>, selected: String?, c: Ios, onDismiss: () -> Unit, onEdit: (String) -> Unit, onNew: () -> Unit, noun: String = "ラベル", total: Int? = null, editable: Boolean = true, onPick: (String?) -> Unit) {
     var arranging by remember { mutableStateOf(false) }
     var coloring by remember { mutableStateOf<String?>(null) }
     ModalBottomSheet(onDismissRequest = onDismiss, containerColor = c.grouped) {
         Box(Modifier.fillMaxWidth().padding(horizontal = 8.dp).padding(bottom = 8.dp)) {
             Text(noun, Modifier.align(Alignment.Center), color = c.label, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
             // 並べ替え・色を変える（押すと切り替え）
-            if (labels.isNotEmpty()) Text(if (arranging) "完了" else "並べ替え・色", Modifier.align(Alignment.CenterEnd).clip(RoundedCornerShape(8.dp))
+            if (editable && labels.isNotEmpty()) Text(if (arranging) "完了" else "並べ替え・色", Modifier.align(Alignment.CenterEnd).clip(RoundedCornerShape(8.dp))
                 .clickable { arranging = !arranging }.padding(horizontal = 8.dp, vertical = 4.dp), color = c.blue, fontSize = 15.sp,
                 fontWeight = if (arranging) FontWeight.SemiBold else FontWeight.Normal)
         }
         Column(Modifier.padding(horizontal = 16.dp).padding(bottom = 32.dp).fillMaxWidth().verticalScroll(rememberScrollState())) {
             if (arranging) LabelArrangeList(LabelStyle.sort(labels.keys), c) { coloring = it }
             else Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(c.card)) {
-                val rows = listOf<String?>(null) + LabelStyle.sort(labels.keys)
+                val rows = (if (editable) listOf<String?>(null) else emptyList()) + LabelStyle.sort(labels.keys)
                 rows.forEachIndexed { i, key ->
                     Row(Modifier.fillMaxWidth().clickable { onPick(key) }.padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 4.dp).heightIn(min = 44.dp),
                         verticalAlignment = Alignment.CenterVertically) {
@@ -648,14 +648,14 @@ internal fun LabelPickSheet(labels: Map<String, Int>, selected: String?, c: Ios,
                         Box(Modifier.width(28.dp), contentAlignment = Alignment.CenterEnd) {
                             if (selected == key) Icon(Icons.Default.Check, "選んでいる", Modifier.size(20.dp), tint = c.blue)
                         }
-                        if (key != null) Icon(Icons.Default.Edit, "「$key」の名前を変える・消す", Modifier.size(40.dp).clip(CircleShape).clickable { onEdit(key) }.padding(10.dp), tint = c.blue)
+                        if (key != null && editable) Icon(Icons.Default.Edit, "「$key」の名前を変える・消す", Modifier.size(40.dp).clip(CircleShape).clickable { onEdit(key) }.padding(10.dp), tint = c.blue)
                         else Spacer(Modifier.width(40.dp))
                     }
                     if (i < rows.lastIndex) Box(Modifier.fillMaxWidth().padding(start = 40.dp).height(0.5.dp).background(c.line))
                 }
             }
             if (arranging) Text("右の三本線を長押しして上下に動かすと順番を、丸を押すと色を変えられます。一覧の行でも、この順に左から並びます", Modifier.padding(top = 8.dp, start = 4.dp), color = c.sub, fontSize = 13.sp)
-            else {
+            else if (editable) {
                 Spacer(Modifier.height(16.dp))
                 Text("＋ 新しい$noun", Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(c.card).clickable(onClick = onNew).padding(16.dp),
                     color = c.blue, fontSize = 17.sp)

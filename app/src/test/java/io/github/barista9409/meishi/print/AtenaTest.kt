@@ -1,0 +1,41 @@
+package io.github.barista9409.meishi.print
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class AtenaTest {
+    @Test fun honorific() {
+        assertEquals("様", Atena.honorificFor("見本", "太郎"))
+        assertEquals("様", Atena.honorificFor("見本", ""))
+        assertEquals("御中", Atena.honorificFor("株式会社サンプル", ""))
+        assertEquals("御中", Atena.honorificFor("サンプル歯科医院", ""))
+        assertEquals("御中", Atena.honorificFor("見本商店", ""))
+    }
+
+    @Test fun kanjiNumbers() {
+        assertEquals("見本町一二三―四五", Atena.vertical("見本町123-45"))
+        assertEquals("サンプルハイツ一〇一", Atena.vertical("サンプルハイツ101"))
+        // カタカナの長音はそのまま
+        assertEquals("パーク", Atena.vertical("パーク"))
+    }
+
+    @Test fun splitsBuilding() {
+        assertEquals(listOf("東京都見本区見本町1-2-3", "サンプルハイツ101"), Atena.splitAddress("〒100-0001 東京都見本区見本町1-2-3 サンプルハイツ101"))
+        assertEquals(listOf("東京都見本区見本町1-2-3"), Atena.splitAddress("東京都見本区見本町1-2-3"))
+    }
+
+    @Test fun problems() {
+        val a = Atena("k", "見本 太郎", "", emptyList(), "", "", "見本", "太郎", emptyList(), "様")
+        assertTrue(a.problems.contains("住所がありません"))
+        assertTrue(a.problems.contains("郵便番号がありません"))
+        val b = a.copy(postal = "100-0001", address = listOf("東京都見本区1-2-3"))
+        assertFalse(b.problems.isNotEmpty())
+    }
+
+    @Test fun joint() {
+        assertEquals(listOf("花子", "一郎"), Atena.parseJoint("花子、一郎"))
+        assertEquals(listOf("見本 花子"), Atena.parseJoint(" 見本 花子 ,"))
+    }
+}

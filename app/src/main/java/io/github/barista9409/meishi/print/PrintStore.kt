@@ -1,0 +1,39 @@
+package io.github.barista9409.meishi.print
+
+import android.content.Context
+import org.json.JSONArray
+import org.json.JSONObject
+
+/** 宛名印刷の設定（差出人・ずれの直し）と、宛名ごとに手で直した分。端末の中だけに置く */
+class PrintStore(context: Context) {
+    private val p = context.getSharedPreferences("print", Context.MODE_PRIVATE)
+
+    var sender: Sender
+        get() = runCatching {
+            val o = JSONObject(p.getString("sender", "{}")!!)
+            Sender(o.optBoolean("show", true), o.optString("postal"), strings(o.optJSONArray("address")),
+                o.optString("family"), o.optString("given"), strings(o.optJSONArray("joint")))
+        }.getOrDefault(Sender())
+        set(s) { p.edit().putString("sender", JSONObject().put("show", s.show).put("postal", s.postal).put("address", JSONArray(s.address))
+            .put("family", s.family).put("given", s.given).put("joint", JSONArray(s.joint)).toString()).apply() }
+
+    /** 印刷のずれの直し（mm。右・下が +） */
+    var offsetX: Float get() = p.getFloat("ox", 0f); set(v) { p.edit().putFloat("ox", v).apply() }
+    var offsetY: Float get() = p.getFloat("oy", 0f); set(v) { p.edit().putFloat("oy", v).apply() }
+
+    fun fix(key: String): Atena.Fix? = runCatching {
+        val o = JSONObject(p.getString("fix:$key", null) ?: return null)
+        Atena.Fix(o.optString("honorific").ifEmpty { null }, o.optJSONArray("joint")?.let(::strings), o.optString("postal").ifEmpty { null },
+            o.optJSONArray("address")?.let(::strings), o.optBoolean("skip"))
+    }.getOrNull()
+
+    fun setFix(key: String, f: Atena.Fix?) {
+        if (f == null || f == Atena.Fix()) { p.edit().remove("fix:$key").apply(); return }
+        p.edit().putString("fix:$key", JSONObject().apply {
+            f.honorific?.let { put("honorific", it) }; f.joint?.let { put("joint", JSONArray(it)) }
+            f.postal?.let { put("postal", it) }; f.address?.let { put("address", JSONArray(it)) }; put("skip", f.skip)
+        }.toString()).apply()
+    }
+
+    private fun strings(a: JSONArray?): List<String> = a?.let { (0 until it.length()).map(it::getString) }.orEmpty()
+}

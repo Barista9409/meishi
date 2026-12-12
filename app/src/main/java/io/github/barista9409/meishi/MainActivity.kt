@@ -23,6 +23,7 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.material.icons.filled.Contacts
+import androidx.compose.material.icons.filled.Mail
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Badge
 import androidx.compose.material.icons.filled.Lock
@@ -92,7 +93,7 @@ class MainActivity : FragmentActivity() {
         LaunchedEffect(openChanges) { if (openChanges) { nav.navigate("changes"); openChanges = false } }
         NavHost(nav, startDestination = "list") {
             composable("list") {
-                // 下のタブ：連絡先・名刺・設定
+                // 下のタブ：連絡先・名刺・宛名印刷・設定（設定は番号 2 のまま）
                 var homeTab by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableIntStateOf(0) }
                 androidx.compose.material3.Scaffold(
                     contentWindowInsets = androidx.compose.foundation.layout.WindowInsets(0),
@@ -103,6 +104,8 @@ class MainActivity : FragmentActivity() {
                                 icon = { Icon(Icons.Default.Contacts, null) }, label = { Text("連絡先") })
                             NavigationBarItem(homeTab == 1, onClick = { homeTab = 1 },
                                 icon = { Icon(Icons.Default.Badge, null) }, label = { Text("名刺") })
+                            NavigationBarItem(homeTab == 3, onClick = { homeTab = 3 },
+                                icon = { Icon(Icons.Default.Mail, null) }, label = { Text("宛名印刷") })
                             NavigationBarItem(homeTab == 2, onClick = { homeTab = 2 },
                                 icon = { Icon(Icons.Default.Settings, null) }, label = { Text("設定") })
                         }
@@ -110,6 +113,7 @@ class MainActivity : FragmentActivity() {
                 ) { pad ->
                     androidx.compose.foundation.layout.Box(Modifier.padding(pad).consumeWindowInsets(pad)) {
                         when (homeTab) {
+                            3 -> io.github.barista9409.meishi.ui.PrintScreen(vm)
                             1 -> ListScreen(
                                 vm, pendingUpdate,
                                 onOpen = { nav.navigate("card/$it") },
