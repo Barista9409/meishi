@@ -23,6 +23,7 @@ class Labels(private val context: Context) {
     fun rename(old: String, new: String) {
         val name = new.trim()
         if (name.isEmpty() || name == old) return
+        LabelQueue(context).renameTitle(old, name)
         groups(old).forEach { (id, acc) ->
             val same = groups(name).firstOrNull { it.second == acc }?.first
             if (same == null) {
@@ -48,6 +49,7 @@ class Labels(private val context: Context) {
 
     /** ラベルを消す（全アカウントの同じ名前のラベルから全員を外す）。連絡先は消えない。空になったラベルそのものは、外したことが Google に届いてから [sweep] で消す */
     fun delete(title: String) {
+        LabelQueue(context).removeTitle(title)
         groups(title).forEach { (id, _) -> emptyThenDelete(id) }
     }
 
@@ -73,6 +75,7 @@ class Labels(private val context: Context) {
         cr.query(Data.CONTENT_URI, arrayOf(GroupMembership.GROUP_ROW_ID), "${Data.MIMETYPE} = ?", arrayOf(GroupMembership.CONTENT_ITEM_TYPE), null)
             ?.use { c -> while (c.moveToNext()) used += c.getLong(0) }
         val readOnly = DeviceContacts(context).readOnlyTypes()
+        val waitingTitles = LabelQueue(context).all().map { it.second }.toSet()
         val seen = mutableSetOf<String>()
         val dirty = mutableMapOf<Pair<String?, String?>, Boolean>()
         var deleted = 0
@@ -81,6 +84,8 @@ class Labels(private val context: Context) {
             while (c.moveToNext()) {
                 val id = c.getLong(0); val type = c.getString(1); val name = c.getString(2)
                 if (id in used || c.getInt(3) == 1) continue
+                // 人を入れるのを待っているラベル（Google に届くのを待っている新しいラベル）は消さない
+                if (waitingTitles.isNotEmpty() && titleOf(id) in waitingTitles) continue
                 if (type != null && (type in readOnly || type.contains("sim", true) || ContactsReader.isExcluded(type))) continue
                 val key = id.toString(); seen += key
                 val since = prefs.getLong(key, 0L)
@@ -107,6 +112,9 @@ class Labels(private val context: Context) {
         edit.apply()
         return deleted
     }
+
+    private fun titleOf(id: Long): String? = cr.query(android.content.ContentUris.withAppendedId(Groups.CONTENT_URI, id), arrayOf(Groups.TITLE), null, null, null)
+        ?.use { if (it.moveToFirst()) it.getString(0) else null }
 
     /** その名前のラベル（ID・アカウント） */
     private fun groups(title: String): List<Pair<Long, Pair<String?, String?>>> {
@@ -155,15 +163,21 @@ class Labels(private val context: Context) {
         val ids = titles().filterValues { it == name }.keys
         val changed = mutableSetOf<Long>()
         val device = DeviceContacts(context)
+        val queue = LabelQueue(context)
+        var waiting = false
         for ((contact, raw, acc) in raws) runCatching {
+            val queued = name in queue.titlesOf(raw)
             val has = cr.query(Data.CONTENT_URI, arrayOf(Data._ID),
                 "${Data.RAW_CONTACT_ID} = ? AND ${Data.MIMETYPE} = ? AND ${GroupMembership.GROUP_ROW_ID} IN (${ids.ifEmpty { listOf(-1L) }.joinToString(",")})",
                 arrayOf(raw.toString(), GroupMembership.CONTENT_ITEM_TYPE), null)?.use { it.count > 0 } ?: false
             val ops = arrayListOf<ContentProviderOperation>()
-            if (on && !has) {
+            if (!on && queued) { queue.remove(raw, name); changed += contact }
+            if (on && !has && !queued) {
                 val g = device.group(acc, name)
-                ops += ContentProviderOperation.newInsert(Data.CONTENT_URI).withValue(Data.RAW_CONTACT_ID, raw)
+                // Google にまだ届いていない新しいラベルには、すぐには入れない（入れると Google の同期で人が消える）。届いてから入れる
+                if (LabelQueue.ready(cr, g)) ops += ContentProviderOperation.newInsert(Data.CONTENT_URI).withValue(Data.RAW_CONTACT_ID, raw)
                     .withValue(Data.MIMETYPE, GroupMembership.CONTENT_ITEM_TYPE).withValue(GroupMembership.GROUP_ROW_ID, g).build()
+                else { queue.add(raw, name); waiting = true; changed += contact }
             } else if (!on && has) {
                 ops += ContentProviderOperation.newDelete(Data.CONTENT_URI)
                     .withSelection("${Data.RAW_CONTACT_ID} = ? AND ${Data.MIMETYPE} = ? AND ${GroupMembership.GROUP_ROW_ID} IN (${ids.joinToString(",")})",
@@ -171,6 +185,7 @@ class Labels(private val context: Context) {
             }
             if (ops.isNotEmpty()) { cr.applyBatch(ContactsContract.AUTHORITY, ops); changed += contact }
         }
+        if (waiting) { queue.flush(); LabelQueue.schedule(context) }
         return changed.size
     }
 }

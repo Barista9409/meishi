@@ -80,6 +80,15 @@ class ContactsRepoSync(private val context: Context) {
         progress("連絡先を確かめています")
         // オフにしたアカウント（最初は Google Meet などのアプリ）は同期しない
         val settings = SyncSettings(context)
+        // AI が本人にチャットで確かめて「端末に戻す」としたもの（contacts/approved-restores.json）は、聞き直さずに戻す
+        tree[RESTORE_FILE]?.let { sha ->
+            runCatching {
+                val a = JSONObject(gh.blob(sha).toString(Charsets.UTF_8)).optJSONArray("ids") ?: JSONArray()
+                val ids = (0 until a.length()).map { a.getString(it) }.toSet()
+                if (ids.isNotEmpty()) restoreIds(ids)
+            }
+            changes += GitHub.Change(RESTORE_FILE, delete = true)
+        }
         val raws = device.readAll().filter { settings.accountOn(it.acc.folder, it.acc.isApp) }
         val all = device.accounts()
         val accounts = all.filterValues { settings.accountOn(it.folder, it.isApp) }
@@ -421,12 +430,17 @@ class ContactsRepoSync(private val context: Context) {
     }
 
     /** 本人が「端末に戻す」を選んだ：覚えている対応を忘れ、次の同期で GitHub の中身から端末に作り直す */
-    fun restoreVanished() {
-        val ids = vanishedPending().map { it.first }.toSet()
+    fun restoreVanished() = restoreIds(vanishedPending().map { it.first }.toSet())
+
+    /** 端末から消えて確かめ待ちのもののうち、only にあるものだけ戻す（端末にまだある連絡先は二重にしないよう触らない） */
+    private fun restoreIds(only: Set<String>) {
+        val held = vanishedPending()
+        val ids = held.map { it.first }.filter { it in only }.toSet()
+        if (ids.isEmpty()) return
         val s = loadState()
         ids.forEach { s.remove(it) }
         saveState(s)
-        saveVanished(emptyList())
+        saveVanished(held.filter { it.first !in ids })
         NotificationManagerCompat.from(context).cancel(NOTIFY_VANISHED)
     }
 
@@ -456,6 +470,8 @@ class ContactsRepoSync(private val context: Context) {
         const val DIR = "contacts/"
         /** AI が本人にチャットで確かめて消した連絡先の id（{"ids": [...]}）。アプリは端末からもそのまま消し、済んだら外す */
         const val APPROVED_FILE = "contacts/approved-deletes.json"
+        /** AI が本人にチャットで確かめて「端末に戻す」とした連絡先の id（{"ids": [...]}）。アプリは端末に作り直し、ファイルを消す */
+        const val RESTORE_FILE = "contacts/approved-restores.json"
         private const val FETCH_PER_ROUND = 300
         private const val PUSH_PER_ROUND = 1500
         private const val STARTED = "started"

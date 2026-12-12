@@ -115,6 +115,8 @@ class DeviceContacts(private val context: Context) {
                 }
             }
         }
+        // まだ付けていない（Google に届くのを待っている）ラベルも付いているものとして扱う
+        LabelQueue(context).all().forEach { (raw, t) -> if (raw in raws) b.getOrPut(raw) { Builder() }.groups += t }
         return raws.map { (raw, info) ->
             val x = b[raw] ?: Builder()
             val nm = x.name ?: List(8) { "" }
@@ -179,13 +181,17 @@ class DeviceContacts(private val context: Context) {
                 .withValue(RawContacts.ACCOUNT_TYPE, acc.type).withValue(RawContacts.ACCOUNT_NAME, acc.name)
                 .withValue(RawContacts.STARRED, if (d.starred) 1 else 0).build(),
         )
-        ops += rows(acc, d) { it.withValueBackReference(Data.RAW_CONTACT_ID, 0) }
+        val later = mutableListOf<String>()
+        ops += rows(acc, d, later) { it.withValueBackReference(Data.RAW_CONTACT_ID, 0) }
         if (acc.type == ContactsSync.GOOGLE) myContacts(acc)?.let { g ->
             ops += ContentProviderOperation.newInsert(Data.CONTENT_URI).withValueBackReference(Data.RAW_CONTACT_ID, 0)
                 .withValue(Data.MIMETYPE, GroupMembership.CONTENT_ITEM_TYPE).withValue(GroupMembership.GROUP_ROW_ID, g).build()
         }
         val res = cr.applyBatch(ContactsContract.AUTHORITY, ops)
-        return ContentUris.parseId(res[0].uri!!)
+        val raw = ContentUris.parseId(res[0].uri!!)
+        LabelQueue(context).replace(raw, later)
+        if (later.isNotEmpty()) LabelQueue.schedule(context)
+        return raw
     }
 
     /** 中身を書き直す（このアプリが扱う項目の行だけ消して入れ直す） */
@@ -200,10 +206,13 @@ class DeviceContacts(private val context: Context) {
         if (user.isNotEmpty()) ops += ContentProviderOperation.newDelete(Data.CONTENT_URI)
             .withSelection("${Data.RAW_CONTACT_ID} = ? AND ${Data.MIMETYPE} = ? AND ${GroupMembership.GROUP_ROW_ID} IN (${user.joinToString(",")})",
                 arrayOf(raw.toString(), GroupMembership.CONTENT_ITEM_TYPE)).build()
-        ops += rows(acc, d) { it.withValue(Data.RAW_CONTACT_ID, raw) }
+        val later = mutableListOf<String>()
+        ops += rows(acc, d, later) { it.withValue(Data.RAW_CONTACT_ID, raw) }
         ops += ContentProviderOperation.newUpdate(ContentUris.withAppendedId(RawContacts.CONTENT_URI, raw))
             .withValue(RawContacts.STARRED, if (d.starred) 1 else 0).build()
         cr.applyBatch(ContactsContract.AUTHORITY, ops)
+        LabelQueue(context).replace(raw, later)
+        if (later.isNotEmpty()) LabelQueue.schedule(context)
     }
 
     fun delete(raw: Long) {
@@ -229,7 +238,7 @@ class DeviceContacts(private val context: Context) {
         return ContentUris.parseId(cr.insert(Groups.CONTENT_URI, v)!!)
     }
 
-    private fun rows(acc: Acc, d: ContactData, link: (ContentProviderOperation.Builder) -> ContentProviderOperation.Builder): List<ContentProviderOperation> {
+    private fun rows(acc: Acc, d: ContactData, later: MutableList<String>, link: (ContentProviderOperation.Builder) -> ContentProviderOperation.Builder): List<ContentProviderOperation> {
         val out = mutableListOf<ContentProviderOperation>()
         fun row(mime: String, vararg values: Pair<String, Any?>) {
             val b = link(ContentProviderOperation.newInsert(Data.CONTENT_URI)).withValue(Data.MIMETYPE, mime)
@@ -265,7 +274,10 @@ class DeviceContacts(private val context: Context) {
         typed(Relation.CONTENT_ITEM_TYPE, Relation.NAME, RELATION_TYPES, d.relations, Relation.TYPE, Relation.LABEL)
         if (d.note.isNotBlank()) row(Note.CONTENT_ITEM_TYPE, Note.NOTE to d.note)
         d.groups.distinct().forEach { title ->
-            runCatching { group(acc, title) }.getOrNull()?.let { row(GroupMembership.CONTENT_ITEM_TYPE, GroupMembership.GROUP_ROW_ID to it) }
+            // Google にまだ届いていない新しいラベルには、すぐには入れない（入れると Google の同期で人が消える）。LabelQueue で届いてから入れる
+            runCatching { group(acc, title) }.getOrNull()?.let {
+                if (LabelQueue.ready(cr, it)) row(GroupMembership.CONTENT_ITEM_TYPE, GroupMembership.GROUP_ROW_ID to it) else later += title
+            }
         }
         return out
     }

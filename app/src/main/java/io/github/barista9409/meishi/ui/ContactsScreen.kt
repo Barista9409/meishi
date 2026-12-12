@@ -177,7 +177,7 @@ fun ContactsScreen(onOpen: (Long) -> Unit, onOpenCard: (String) -> Unit, onSetti
         if (canWrite) io.github.barista9409.meishi.sync.SyncWorker.runNow(ctx)
     }
     // 空になったラベルの片付け（消してよいときだけ消す。ラベルの一覧に出るのは人がいるものだけ）
-    LaunchedEffect(Unit) { withContext(Dispatchers.IO) { runCatching { if (canWrite) io.github.barista9409.meishi.contacts.Labels(ctx).sweep() } } }
+    LaunchedEffect(Unit) { withContext(Dispatchers.IO) { runCatching { if (canWrite) { io.github.barista9409.meishi.contacts.LabelQueue(ctx).let { it.flush(); io.github.barista9409.meishi.contacts.LabelQueue.schedule(ctx) }; io.github.barista9409.meishi.contacts.Labels(ctx).sweep() } } } }
     var visibleIds by remember { mutableStateOf(setOf<Long>()) }
     val syncWanted = remember { io.github.barista9409.meishi.sync.SyncSettings(ctx).let { it.configured && it.syncContacts } }
     var query by rememberSaveable { mutableStateOf("") }

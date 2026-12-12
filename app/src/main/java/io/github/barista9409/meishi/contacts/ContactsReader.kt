@@ -78,9 +78,10 @@ class ContactsReader(private val context: Context) {
         val cr = context.contentResolver
         // 連絡先ごとのアカウント
         val accounts = mutableMapOf<Long, MutableSet<Account>>()
-        cr.query(RawContacts.CONTENT_URI, arrayOf(RawContacts.CONTACT_ID, RawContacts.ACCOUNT_TYPE, RawContacts.ACCOUNT_NAME),
+        val contactOfRaw = mutableMapOf<Long, Long>()
+        cr.query(RawContacts.CONTENT_URI, arrayOf(RawContacts.CONTACT_ID, RawContacts.ACCOUNT_TYPE, RawContacts.ACCOUNT_NAME, RawContacts._ID),
             "${RawContacts.DELETED} = 0 AND $NOT_EXCLUDED", null, null)?.use { c ->
-            while (c.moveToNext()) accounts.getOrPut(c.getLong(0)) { linkedSetOf() } += Account(c.getString(1), c.getString(2))
+            while (c.moveToNext()) { accounts.getOrPut(c.getLong(0)) { linkedSetOf() } += Account(c.getString(1), c.getString(2)); contactOfRaw[c.getLong(3)] = c.getLong(0) }
         }
         // 所属先・最初の電話・最初のメール・名刺の印・よみ
         val company = mutableMapOf<Long, String>(); val phone = mutableMapOf<Long, String>(); val email = mutableMapOf<Long, String>()
@@ -104,6 +105,10 @@ class ContactsReader(private val context: Context) {
                     GroupMembership.CONTENT_ITEM_TYPE -> v.toLongOrNull()?.let { labelTitles[it] }?.let { labels.getOrPut(id) { sortedSetOf() } += it; sb.append(' ').append(it) }
                 }
             }
+        }
+        // Google に届くのを待っている新しいラベルも、付いているものとして見せる
+        runCatching { LabelQueue(context).all() }.getOrDefault(emptyList()).forEach { (raw, t) ->
+            contactOfRaw[raw]?.let { id -> labels.getOrPut(id) { sortedSetOf() } += t; extra.getOrPut(id) { StringBuilder() }.append(' ').append(t) }
         }
         val out = mutableListOf<Person>()
         cr.query(Contacts.CONTENT_URI, arrayOf(Contacts._ID, Contacts.LOOKUP_KEY, Contacts.DISPLAY_NAME_PRIMARY, Contacts.SORT_KEY_PRIMARY,
