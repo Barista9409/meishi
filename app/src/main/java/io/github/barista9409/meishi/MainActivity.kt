@@ -23,6 +23,7 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.material.icons.filled.Contacts
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Badge
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material3.Button
@@ -90,7 +91,7 @@ class MainActivity : FragmentActivity() {
         LaunchedEffect(openChanges) { if (openChanges) { nav.navigate("changes"); openChanges = false } }
         NavHost(nav, startDestination = "list") {
             composable("list") {
-                // 下のタブ：名刺と連絡先
+                // 下のタブ：連絡先・名刺・設定
                 var homeTab by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableIntStateOf(0) }
                 androidx.compose.material3.Scaffold(
                     contentWindowInsets = androidx.compose.foundation.layout.WindowInsets(0),
@@ -101,22 +102,33 @@ class MainActivity : FragmentActivity() {
                                 icon = { Icon(Icons.Default.Contacts, null) }, label = { Text("連絡先") })
                             NavigationBarItem(homeTab == 1, onClick = { homeTab = 1 },
                                 icon = { Icon(Icons.Default.Badge, null) }, label = { Text("名刺") })
+                            NavigationBarItem(homeTab == 2, onClick = { homeTab = 2 },
+                                icon = { Icon(Icons.Default.Settings, null) }, label = { Text("設定") })
                         }
                     },
                 ) { pad ->
                     androidx.compose.foundation.layout.Box(Modifier.padding(pad).consumeWindowInsets(pad)) {
-                        if (homeTab == 1) ListScreen(
-                            vm, pendingUpdate,
-                            onOpen = { nav.navigate("card/$it") },
-                            onEdit = { nav.navigate("edit/$it") },
-                            onSettings = { nav.navigate("settings") },
-                            onUpdate = { nav.navigate("settings") },
-                        ) else io.github.barista9409.meishi.ui.ContactsScreen(
-                            onOpen = { nav.navigate("contact/$it") },
-                            onOpenCard = { nav.navigate("card-uid/$it") },
-                            onSettings = { nav.navigate("settings") },
-                            updateVersion = pendingUpdate?.versionName,
-                        )
+                        when (homeTab) {
+                            1 -> ListScreen(
+                                vm, pendingUpdate,
+                                onOpen = { nav.navigate("card/$it") },
+                                onEdit = { nav.navigate("edit/$it") },
+                                onSettings = { homeTab = 2 },
+                                onUpdate = { homeTab = 2 },
+                            )
+                            2 -> SettingsScreen(
+                                vm, onBack = { homeTab = 0 }, onImport = { nav.navigate("import") }, onWantedly = { nav.navigate("wantedly") }, onWantedlyDelete = { nav.navigate("wantedly-delete") },
+                                onGuide = { nav.navigate(if (it) "guide-ai" else "guide-share") },
+                                onSecurityChanged = ::applySecurity, onUpdateFound = { pendingUpdate = it },
+                                onChanges = { nav.navigate("changes") }, asTab = true,
+                            )
+                            else -> io.github.barista9409.meishi.ui.ContactsScreen(
+                                onOpen = { nav.navigate("contact/$it") },
+                                onOpenCard = { nav.navigate("card-uid/$it") },
+                                onSettings = { homeTab = 2 },
+                                updateVersion = pendingUpdate?.versionName,
+                            )
+                        }
                     }
                 }
             }

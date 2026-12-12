@@ -220,7 +220,7 @@ fun ContactsScreen(onOpen: (Long) -> Unit, onOpenCard: (String) -> Unit, onSetti
 
     Column(Modifier.fillMaxSize().background(c.bg).statusBarsPadding()) {
         // 上：設定と大きな見出し（選んでいる間は「キャンセル」「N人を選択」「すべて選択」）
-        Row(Modifier.fillMaxWidth().height(44.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (selecting) Row(Modifier.fillMaxWidth().height(44.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             if (members != null) {
                 val m = members!!
                 Text("キャンセル", Modifier.clip(RoundedCornerShape(8.dp)).clickable { selected = emptySet(); members = null }.padding(horizontal = 12.dp, vertical = 6.dp), color = c.blue, fontSize = 17.sp)
@@ -236,11 +236,8 @@ fun ContactsScreen(onOpen: (Long) -> Unit, onOpenCard: (String) -> Unit, onSetti
                 Text("キャンセル", Modifier.clip(RoundedCornerShape(8.dp)).clickable { selected = emptySet() }.padding(horizontal = 12.dp, vertical = 6.dp), color = c.blue, fontSize = 17.sp)
                 Text("${selected.size}人を選択", Modifier.weight(1f), color = c.label, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
                 Text("すべて選択", Modifier.clip(RoundedCornerShape(8.dp)).clickable { selected = visibleIds }.padding(horizontal = 12.dp, vertical = 6.dp), color = c.blue, fontSize = 17.sp)
-            } else {
-                Spacer(Modifier.weight(1f))
-                IconButton(onClick = onSettings) { Icon(Icons.Default.Settings, "設定", tint = c.blue) }
             }
-        }
+        } else Spacer(Modifier.height(8.dp))
         // 新しい版があれば知らせる（押すと設定のアップデートへ）
         if (updateVersion != null && !selecting) Text(
             "新しい版 $updateVersion があります。押すとアップデートします",

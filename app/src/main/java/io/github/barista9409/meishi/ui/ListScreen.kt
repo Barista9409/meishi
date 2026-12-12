@@ -191,7 +191,7 @@ fun ListScreen(
     ) { pad ->
         // 連絡先の画面とそろえる：右上に設定、大きな見出し、灰色の検索、丸いボタンの絞り込み
         Column(Modifier.fillMaxSize().background(c.bg).padding(top = pad.calculateTopPadding())) {
-            Row(Modifier.fillMaxWidth().height(44.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (selecting) Row(Modifier.fillMaxWidth().height(44.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 val m = members
                 if (m != null) {
                     Text("キャンセル", Modifier.clip(RoundedCornerShape(8.dp)).clickable { selected = emptySet(); members = null }.padding(horizontal = 12.dp, vertical = 6.dp), color = c.blue, fontSize = 17.sp)
@@ -207,11 +207,8 @@ fun ListScreen(
                     Text("キャンセル", Modifier.clip(RoundedCornerShape(8.dp)).clickable { selected = emptySet() }.padding(horizontal = 12.dp, vertical = 6.dp), color = c.blue, fontSize = 17.sp)
                     Text("${selected.size}枚を選択", Modifier.weight(1f), color = c.label, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
                     Text("すべて選択", Modifier.clip(RoundedCornerShape(8.dp)).clickable { selected = cards.map { it.id }.toSet() }.padding(horizontal = 12.dp, vertical = 6.dp), color = c.blue, fontSize = 17.sp)
-                } else {
-                    Spacer(Modifier.weight(1f))
-                    IconButton(onClick = onSettings) { Icon(Icons.Default.Settings, "設定", tint = c.blue) }
                 }
-            }
+            } else Spacer(Modifier.height(8.dp))
             Text("名刺一覧", Modifier.padding(horizontal = 16.dp), fontSize = 34.sp, fontWeight = FontWeight.Bold, color = c.label)
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp).height(36.dp).clip(RoundedCornerShape(10.dp)).background(c.fill).padding(horizontal = 8.dp),

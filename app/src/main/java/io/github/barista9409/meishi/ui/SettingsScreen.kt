@@ -69,7 +69,7 @@ import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit, onImport: () -> Unit, onWantedly: () -> Unit, onWantedlyDelete: () -> Unit, onGuide: (ai: Boolean) -> Unit, onSecurityChanged: () -> Unit, onUpdateFound: (UpdateInfo?) -> Unit, onChanges: () -> Unit = {}) {
+fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit, onImport: () -> Unit, onWantedly: () -> Unit, onWantedlyDelete: () -> Unit, onGuide: (ai: Boolean) -> Unit, onSecurityChanged: () -> Unit, onUpdateFound: (UpdateInfo?) -> Unit, onChanges: () -> Unit = {}, asTab: Boolean = false) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val settings = vm.settings
@@ -279,7 +279,8 @@ fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit, onImport: () -> Unit, 
 
     Scaffold(topBar = {
         TopAppBar(title = { Text(pageTitle) }, navigationIcon = {
-            IconButton(onClick = { if (page != null) page = null else onBack() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "戻る") }
+            // 下のタブの「設定」で開いたときは、トップに戻るボタンはいらない
+            if (page != null || !asTab) IconButton(onClick = { if (page != null) page = null else onBack() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "戻る") }
         })
     }) { pad ->
         Column(Modifier.fillMaxSize().padding(pad).verticalScroll(rememberScrollState())) {
