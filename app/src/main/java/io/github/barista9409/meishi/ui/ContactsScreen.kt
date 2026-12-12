@@ -594,6 +594,9 @@ private val LABEL_COLORS = listOf(
 internal fun labelColor(name: String): Color = LABEL_COLORS[Math.floorMod(name.hashCode(), LABEL_COLORS.size)]
 
 /** 色付きの小さな札 */
+/** 一覧の行で名前が使う幅の割合。残りにラベルを縦にそろえて置く */
+internal const val NAME_SHARE = 0.55f
+
 @Composable
 internal fun LabelTag(name: String, big: Boolean = false) {
     val col = labelColor(name)
@@ -767,11 +770,13 @@ private fun PersonRow(
                         withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) { append(parts[0]) }
                         if (parts.size > 1) append(" " + parts[1])
                     },
-                    Modifier.weight(1f, fill = false), color = c.label, fontSize = 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    Modifier.weight(if (p.labels.isEmpty()) 1f else NAME_SHARE), color = c.label, fontSize = 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
-                // ラベルは名前のすぐ右に、色付きの小さな札で
-                p.labels.take(2).forEach { LabelTag(it) }
-                if (p.labels.size > 2) Text("+${p.labels.size - 2}", Modifier.padding(start = 4.dp), color = c.sub, fontSize = 12.sp)
+                // ラベルは行の真ん中あたりから縦にそろえて、色付きの小さな札で
+                if (p.labels.isNotEmpty()) Row(Modifier.weight(1f - NAME_SHARE), verticalAlignment = Alignment.CenterVertically) {
+                    p.labels.take(2).forEach { LabelTag(it) }
+                    if (p.labels.size > 2) Text("+${p.labels.size - 2}", Modifier.padding(start = 4.dp), color = c.sub, fontSize = 12.sp)
+                }
             }
             if (p.starred) Icon(Icons.Default.PushPin, "ピン", Modifier.size(14.dp), tint = c.sub)
             if (accounts.size > 1) p.accounts.forEach { a -> Box(Modifier.padding(start = 4.dp).size(6.dp).clip(CircleShape).background(colorOf(a, accounts))) }
