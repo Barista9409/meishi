@@ -31,6 +31,8 @@ import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Photo
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.outlined.PersonAdd
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material.icons.filled.Contacts
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.SystemUpdate
@@ -97,6 +99,21 @@ fun ListScreen(
     val processing by vm.processing.collectAsState()
     val reviewCount by vm.reviewCount.collectAsState()
     val contactsCount by vm.contactsCount.collectAsState()
+    var contactsNotice by remember { mutableStateOf<String?>(null) }
+    var confirmUnlink by remember { mutableStateOf<Card?>(null) }
+    val contactsGate = io.github.barista9409.meishi.contacts.rememberContactsGate { contactsNotice = it }
+    fun toggleContacts(c: Card) {
+        if (c.inContacts) confirmUnlink = c else contactsGate { vm.save(c.copy(inContacts = true)) }
+    }
+    contactsNotice?.let { n -> AlertDialog(onDismissRequest = { contactsNotice = null }, text = { Text(n) }, confirmButton = { TextButton(onClick = { contactsNotice = null }) { Text("OK") } }) }
+    confirmUnlink?.let { c ->
+        AlertDialog(
+            onDismissRequest = { confirmUnlink = null },
+            text = { Text("${c.displayName} を Google の連絡先からはずしますか？（名刺は残ります）") },
+            confirmButton = { TextButton(onClick = { confirmUnlink = null; vm.save(c.copy(inContacts = false)) }) { Text("はずす") } },
+            dismissButton = { TextButton(onClick = { confirmUnlink = null }) { Text("やめる") } },
+        )
+    }
     val message by vm.message.collectAsState()
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var sortMenu by remember { mutableStateOf(false) }
@@ -224,7 +241,7 @@ fun ListScreen(
 
             when {
                 all.isEmpty() && processing == 0 -> EmptyState(onScan = scanner.scan, onSettings = onSettings)
-                tab == 0 -> CardList(cards, sort, filter, all.size, onClear = { vm.filter.value = Filter() }, onOpen)
+                tab == 0 -> CardList(cards, sort, filter, all.size, onClear = { vm.filter.value = Filter() }, onOpen, onContacts = ::toggleContacts)
                 else -> CompanyList(companies) { name -> vm.filter.value = filter.copy(company = name); tab = 0 }
             }
         }
@@ -233,7 +250,7 @@ fun ListScreen(
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun CardList(cards: List<Card>, sort: SortOrder, filter: Filter, total: Int, onClear: () -> Unit, onOpen: (Long) -> Unit) {
+private fun CardList(cards: List<Card>, sort: SortOrder, filter: Filter, total: Int, onClear: () -> Unit, onOpen: (Long) -> Unit, onContacts: (Card) -> Unit) {
     if (cards.isEmpty()) {
         Column(Modifier.fillMaxSize().padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Text(if (filter.active) "絞り込みに合う名刺はありません" else "名刺がありません", color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -256,7 +273,7 @@ private fun CardList(cards: List<Card>, sort: SortOrder, filter: Filter, total: 
                     )
                 }
             }
-            items(list, key = { it.id }) { CardRow(it, onOpen) }
+            items(list, key = { it.id }) { CardRow(it, onOpen, onContacts) }
         }
     }
 }
@@ -272,7 +289,7 @@ private fun headerOf(c: Card, sort: SortOrder): String = when (sort) {
 }
 
 @Composable
-fun CardRow(card: Card, onOpen: (Long) -> Unit) {
+fun CardRow(card: Card, onOpen: (Long) -> Unit, onContacts: ((Card) -> Unit)? = null) {
     val ctx = androidx.compose.ui.platform.LocalContext.current
     Row(
         Modifier.fillMaxWidth().clickable { onOpen(card.id) }.padding(horizontal = 16.dp, vertical = 10.dp),
@@ -289,11 +306,17 @@ fun CardRow(card: Card, onOpen: (Long) -> Unit) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(card.displayName, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, false))
                 if (card.favorite) Icon(Icons.Default.Star, "お気に入り", Modifier.size(18.dp).padding(start = 2.dp), tint = Color(0xFFF2B01E))
-                if (card.inContacts) Icon(Icons.Default.Contacts, "連絡先に入れている", Modifier.size(16.dp).padding(start = 2.dp), tint = MaterialTheme.colorScheme.primary)
                 if (card.needsReview) { Spacer(Modifier.width(6.dp)); Badge(containerColor = MaterialTheme.colorScheme.tertiary) { Text("要確認") } }
             }
             val sub = affiliation(card)
             if (sub.isNotBlank()) Text(sub, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        // 右端：Google の連絡先に入れる・はずす（入れている人は色つき）
+        onContacts?.let { toggle ->
+            IconButton(onClick = { toggle(card) }) {
+                if (card.inContacts) Icon(Icons.Default.Contacts, "連絡先からはずす", tint = MaterialTheme.colorScheme.primary)
+                else Icon(Icons.Outlined.PersonAdd, "連絡先に入れる", tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f))
+            }
         }
     }
 }

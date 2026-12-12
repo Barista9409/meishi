@@ -343,7 +343,7 @@ fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit, onImport: () -> Unit, 
                         ?: "復元に使う、名刺のデータと画像をまとめたファイル（meishi-backup.zip）",
                 ) { pickBackupTarget.launch("meishi-backup.zip") }
                 if (backupPlace != null || listPlace != null) {
-                    SwitchRow("毎日自動で保存する", "1日1回、同じファイルに上書きします。電池が少ないときは待ちます", backupDaily) {
+                    SwitchRow("毎日自動で保存する", "1日1回、同じファイルに上書きします。電池が少ないときは待ちます。名刺一覧は、名刺を変えると20秒ほどあとにも書き直します", backupDaily) {
                         backupDaily = it; settings.autoBackupDaily = it; io.github.barista9409.meishi.backup.BackupWorker.schedule(ctx)
                     }
                     ClickRow("今すぐ保存", backupResult.ifEmpty { null }) { backupNow() }
