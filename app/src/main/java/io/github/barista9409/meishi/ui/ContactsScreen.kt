@@ -180,18 +180,36 @@ fun ContactsScreen(onOpen: (Long) -> Unit, onOpenCard: (String) -> Unit, onSetti
     var accountKey by rememberSaveable { mutableStateOf<String?>(null) }
     var starredOnly by rememberSaveable { mutableStateOf(false) }
     var labelFilter by rememberSaveable { mutableStateOf<String?>(null) }
-    var labelSheet by remember { mutableStateOf(false) }
-    var labelEdit by remember { mutableStateOf(false) }
+    var labelApply by remember { mutableStateOf(false) }      // 選んだ人のラベル（下から出る一覧）
     var labelRename by remember { mutableStateOf<String?>(null) }
+    var labelNew by remember { mutableStateOf(false) }
+    // ラベルの「人を選ぶ」状態：そのラベルの人にチェックが付いた一覧で、押して入れる・外し、「完了」でまとめて反映
+    var members by rememberSaveable { mutableStateOf<String?>(null) }
+    var membersBefore by remember { mutableStateOf(setOf<Long>()) }
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
     // 長押しで選ぶ（選んでいる間は、押すと選ぶ・はずす）
     var selected by remember { mutableStateOf(setOf<Long>()) }
-    val selecting = selected.isNotEmpty()
+    val selecting = selected.isNotEmpty() || members != null
     var confirmDelete by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf(false) }
     var deleteAfterPermission by remember { mutableStateOf(false) }
-    androidx.activity.compose.BackHandler(enabled = selecting) { selected = emptySet() }
+    androidx.activity.compose.BackHandler(enabled = selecting) { selected = emptySet(); members = null }
+    fun applyLabels(changes: Map<String, Pair<Set<Long>, Set<Long>>>) {   // ラベル → (付ける人, 外す人)
+        if (changes.values.all { it.first.isEmpty() && it.second.isEmpty() }) return
+        if (!canWrite) { permission.launch(io.github.barista9409.meishi.contacts.ContactsSync.PERMISSIONS); return }
+        scope.launch {
+            val ok = withContext(Dispatchers.IO) {
+                runCatching {
+                    val l = io.github.barista9409.meishi.contacts.Labels(ctx)
+                    changes.forEach { (t, ch) -> l.set(ch.first, t, true); l.set(ch.second, t, false) }
+                }.isSuccess
+            }
+            reload()
+            if (!ok) Toast.makeText(ctx, "ラベルを変えられませんでした", Toast.LENGTH_SHORT).show()
+            io.github.barista9409.meishi.sync.SyncWorker.requestSoon(ctx)
+        }
+    }
     val deletePermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         canWrite = io.github.barista9409.meishi.contacts.ContactsSync.hasPermission(ctx)
         if (canWrite && deleteAfterPermission) confirmDelete = true
@@ -201,7 +219,18 @@ fun ContactsScreen(onOpen: (Long) -> Unit, onOpenCard: (String) -> Unit, onSetti
     Column(Modifier.fillMaxSize().background(c.bg).statusBarsPadding()) {
         // 上：設定と大きな見出し（選んでいる間は「キャンセル」「N人を選択」「すべて選択」）
         Row(Modifier.fillMaxWidth().height(44.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (selecting) {
+            if (members != null) {
+                val m = members!!
+                Text("キャンセル", Modifier.clip(RoundedCornerShape(8.dp)).clickable { selected = emptySet(); members = null }.padding(horizontal = 12.dp, vertical = 6.dp), color = c.blue, fontSize = 17.sp)
+                Text("「$m」${selected.size}人", Modifier.weight(1f), color = c.label, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text("完了", Modifier.clip(RoundedCornerShape(8.dp)).clickable {
+                    val before = membersBefore; val now = selected
+                    if (before.isEmpty() && now.isEmpty()) Toast.makeText(ctx, "人を選ばなかったので、ラベル「$m」は作りませんでした", Toast.LENGTH_SHORT).show()
+                    applyLabels(mapOf(m to ((now - before) to (before - now))))
+                    selected = emptySet(); members = null
+                    if (now.isNotEmpty()) labelFilter = m
+                }.padding(horizontal = 12.dp, vertical = 6.dp), color = c.blue, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+            } else if (selecting) {
                 Text("キャンセル", Modifier.clip(RoundedCornerShape(8.dp)).clickable { selected = emptySet() }.padding(horizontal = 12.dp, vertical = 6.dp), color = c.blue, fontSize = 17.sp)
                 Text("${selected.size}人を選択", Modifier.weight(1f), color = c.label, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
                 Text("すべて選択", Modifier.clip(RoundedCornerShape(8.dp)).clickable { selected = visibleIds }.padding(horizontal = 12.dp, vertical = 6.dp), color = c.blue, fontSize = 17.sp)
@@ -264,11 +293,12 @@ fun ContactsScreen(onOpen: (Long) -> Unit, onOpenCard: (String) -> Unit, onSetti
             people.flatMap { it.accounts }.distinct().sortedWith(compareBy<Account> { it.isDevice }.thenBy { it.label })
         }
         val terms = Normalizer.queryTerms(query)
-        val shown = remember(people, query, accountKey, starredOnly, labelFilter) {
+        val shown = remember(people, query, accountKey, starredOnly, labelFilter, members) {
+            val all = members != null
             people.filter { p ->
                 (accountKey == null || p.accounts.any { it.key == accountKey }) &&
-                    (labelFilter == null || labelFilter in p.labels) &&
-                    (!starredOnly || p.starred) &&
+                    (all || labelFilter == null || labelFilter in p.labels) &&
+                    (all || !starredOnly || p.starred) &&
                     (terms.isEmpty() || terms.all { p.search.contains(it) })
             }
         }
@@ -286,28 +316,54 @@ fun ContactsScreen(onOpen: (Long) -> Unit, onOpenCard: (String) -> Unit, onSetti
             }
             if (query.isNotEmpty()) Icon(Icons.Default.Cancel, "消す", Modifier.size(18.dp).clickable { query = "" }, tint = c.sub)
         }
-        // アカウントの切り替え：1つのボタンで、押すと下から一覧が出る（名前が長くても選びやすいように）
+        // 絞り込みの行（横に流せる）：アカウント・ピン止め・ラベル（押すと絞り込み、長押しで名前を変える）・「＋ ラベル」
         var chooser by remember { mutableStateOf(false) }
         val current = accounts.firstOrNull { it.key == accountKey }
-        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Row(
-                Modifier.weight(1f, fill = false).clip(RoundedCornerShape(50)).background(if (current != null) c.blue else c.fill)
-                    .clickable { chooser = true }.padding(start = 12.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                val fg = if (current != null) Color.White else c.label
-                current?.let { Box(Modifier.size(8.dp).clip(CircleShape).background(Color.White)); Spacer(Modifier.width(6.dp)) }
-                Text(current?.label ?: "すべての連絡先", color = fg, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-                Text(" ${shown.size}", color = fg, fontSize = 15.sp, maxLines = 1)
-                Icon(Icons.Default.ArrowDropDown, "アカウントを選ぶ", Modifier.size(20.dp), tint = fg)
-            }
-            Pill("ピン止め", starredOnly, c) { starredOnly = !starredOnly }
-            Pill(labelFilter ?: "ラベル", labelFilter != null, c) { labelSheet = true }
-        }
         val allLabels = remember(people) { people.flatMap { it.labels }.groupingBy { it }.eachCount().toSortedMap() }
         // 絞り込み中のラベルがなくなったら（消した・名前を変えたなど）絞り込みをやめる
-        LaunchedEffect(allLabels) { if (labelFilter != null && labelFilter !in allLabels) labelFilter = null }
-        if (labelSheet) LabelSheet(allLabels, labelFilter, c, onDismiss = { labelSheet = false }, onEdit = { labelRename = it }) { labelFilter = it; labelSheet = false }
+        LaunchedEffect(allLabels) { if (labelFilter != null && labelFilter !in allLabels && members == null) labelFilter = null }
+        if (members == null) androidx.compose.foundation.lazy.LazyRow(
+            Modifier.fillMaxWidth().padding(vertical = 2.dp), contentPadding = PaddingValues(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically,
+        ) {
+            item {
+                Row(
+                    Modifier.widthIn(max = 220.dp).clip(RoundedCornerShape(50)).background(if (current != null) c.blue else c.fill)
+                        .clickable { chooser = true }.padding(start = 12.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    val fg = if (current != null) Color.White else c.label
+                    current?.let { Box(Modifier.size(8.dp).clip(CircleShape).background(Color.White)); Spacer(Modifier.width(6.dp)) }
+                    Text(current?.label ?: "すべて", color = fg, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                    Icon(Icons.Default.ArrowDropDown, "アカウントを選ぶ", Modifier.size(20.dp), tint = fg)
+                }
+            }
+            item { Pill("ピン止め", starredOnly, c) { starredOnly = !starredOnly } }
+            allLabels.forEach { (l, n) ->
+                item(key = "l_$l") {
+                    Pill("$l $n", labelFilter == l, c, onLongClick = { labelRename = l }) { labelFilter = if (labelFilter == l) null else l }
+                }
+            }
+            item { Pill("＋ ラベル", false, c) { labelNew = true } }
+        }
+        // ラベルで絞り込んでいるときは、その人たちを選び直す・名前を変える
+        val lf = labelFilter
+        if (lf != null && members == null && !selecting) Row(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("「$lf」${shown.size}人", Modifier.weight(1f), color = c.sub, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text("人を選ぶ", Modifier.clip(RoundedCornerShape(8.dp)).clickable {
+                val ids = people.filter { lf in it.labels }.map { it.id }.toSet()
+                membersBefore = ids; selected = ids; members = lf
+            }.padding(horizontal = 8.dp, vertical = 4.dp), color = c.blue, fontSize = 15.sp)
+            Text("名前・削除", Modifier.clip(RoundedCornerShape(8.dp)).clickable { labelRename = lf }.padding(horizontal = 8.dp, vertical = 4.dp), color = c.blue, fontSize = 15.sp)
+        }
+        if (members != null) Text("押して入れる・外す。終わったら右上の「完了」", Modifier.padding(horizontal = 16.dp, vertical = 4.dp), color = c.sub, fontSize = 15.sp)
+        if (labelNew) NewLabelDialog(onDismiss = { labelNew = false }) { name ->
+            labelNew = false
+            val ids = people.filter { name in it.labels }.map { it.id }.toSet()
+            membersBefore = ids; selected = ids; members = name
+        }
         labelRename?.let { old ->
             LabelRenameDialog(old, allLabels[old] ?: 0, onDismiss = { labelRename = null }) { new ->
                 labelRename = null
@@ -323,22 +379,15 @@ fun ContactsScreen(onOpen: (Long) -> Unit, onOpenCard: (String) -> Unit, onSetti
                 }
             }
         }
-        if (labelEdit) LabelDialog(allLabels.keys.toList(), people.filter { it.id in selected }, c, onDismiss = { labelEdit = false }) { title, on ->
-            val ids = selected
-            scope.launch {
-                val n = withContext(Dispatchers.IO) { runCatching { io.github.barista9409.meishi.contacts.Labels(ctx).set(ids, title, on) }.getOrDefault(0) }
-                reload()
-                Toast.makeText(ctx, if (on) "${n}人に「$title」を付けました" else "${n}人から「$title」を外しました", Toast.LENGTH_SHORT).show()
-                io.github.barista9409.meishi.sync.SyncWorker.requestSoon(ctx)
-            }
-        }
+        if (labelApply) LabelApplySheet(allLabels.keys.toList(), people.filter { it.id in selected }.associate { it.id to it.labels }, c,
+            onDismiss = { labelApply = false }) { changes -> labelApply = false; applyLabels(changes); selected = emptySet() }
         if (chooser) AccountSheet(people, accounts, accountKey, c, onDismiss = { chooser = false }) { accountKey = it; chooser = false }
 
         if (shown.isEmpty()) {
             Text(if (people.isEmpty()) "連絡先がありません" else "見つかりませんでした", Modifier.fillMaxWidth().padding(32.dp), color = c.sub, fontSize = 17.sp, textAlign = TextAlign.Center)
             return@Column
         }
-        LaunchedEffect(shown) { visibleIds = shown.map { it.id }.toSet(); selected = selected.intersect(visibleIds) }
+        LaunchedEffect(shown) { visibleIds = shown.map { it.id }.toSet(); if (members == null) selected = selected.intersect(visibleIds) }
         // ピン止めした人は、いちばん上の「ピン止め」にも出す（絞り込み・検索をしていないとき）
         val groups = remember(shown, starredOnly, query) {
             val pinned = if (starredOnly || query.isNotBlank()) emptyList() else shown.filter { it.starred }
@@ -361,7 +410,7 @@ fun ContactsScreen(onOpen: (Long) -> Unit, onOpenCard: (String) -> Unit, onSetti
                             p, accounts, c, last = i == list.lastIndex, indexShown = groups.size > 3 && !selecting,
                             selecting = selecting, checked = p.id in selected,
                             onClick = { if (selecting) selected = if (p.id in selected) selected - p.id else selected + p.id else onOpen(p.id) },
-                            onLongClick = { selected = selected + p.id },
+                            onLongClick = { if (members == null) selected = selected + p.id },
                             onCard = p.cardUid?.let { u -> { onOpenCard(u) } },
                         )
                     }
@@ -383,14 +432,14 @@ fun ContactsScreen(onOpen: (Long) -> Unit, onOpenCard: (String) -> Unit, onSetti
                 }
             }
             // 選んでいる間は下に「ピン止め」と「削除」
-            if (selecting) Row(
+            if (selecting && members == null) Row(
                 Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(c.grouped).padding(horizontal = 16.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text("${selected.size}人", color = c.sub, fontSize = 15.sp, modifier = Modifier.weight(1f))
                 Text("ラベル", Modifier.padding(end = 8.dp).clip(RoundedCornerShape(10.dp)).background(c.blue)
                     .clickable(enabled = !deleting) {
-                        if (canWrite) labelEdit = true else permission.launch(io.github.barista9409.meishi.contacts.ContactsSync.PERMISSIONS)
+                        if (canWrite) labelApply = true else permission.launch(io.github.barista9409.meishi.contacts.ContactsSync.PERMISSIONS)
                     }.padding(horizontal = 14.dp, vertical = 10.dp), color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
                 // 選んだ人が全員ピン止め済みなら「外す」、そうでなければ「ピン止め」
                 val allPinned = people.filter { it.id in selected }.let { l -> l.isNotEmpty() && l.all { it.starred } }
@@ -457,34 +506,6 @@ private fun AccountSheet(people: List<Person>, accounts: List<Account>, selected
     }
 }
 
-/** 絞り込むラベルを選ぶ（下から出る一覧） */
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun LabelSheet(labels: Map<String, Int>, selected: String?, c: Ios, onDismiss: () -> Unit, onEdit: (String) -> Unit, onPick: (String?) -> Unit) {
-    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = c.grouped) {
-        Text("ラベルで絞り込む", Modifier.fillMaxWidth().padding(bottom = 8.dp), color = c.label, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
-        if (labels.isEmpty()) Text("ラベルはまだありません。連絡先を長押しで選んで、下の「ラベル」で付けられます",
-            Modifier.padding(horizontal = 24.dp).padding(bottom = 32.dp), color = c.sub, fontSize = 15.sp)
-        else Column(Modifier.padding(horizontal = 16.dp).padding(bottom = 32.dp).fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(c.card)
-            .verticalScroll(rememberScrollState())) {
-            val rows = listOf<Pair<String?, String>>(null to "すべて") + labels.keys.map { it to it }
-            rows.forEachIndexed { i, (key, title) ->
-                Row(Modifier.fillMaxWidth().clickable { onPick(key) }.padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(title, Modifier.weight(1f), color = c.label, fontSize = 17.sp)
-                    if (key != null) Text("${labels[key]}", color = c.sub, fontSize = 15.sp)
-                    Box(Modifier.width(32.dp), contentAlignment = Alignment.CenterEnd) {
-                        if (selected == key) Icon(Icons.Default.Check, "選んでいる", Modifier.size(20.dp), tint = c.blue)
-                    }
-                    // 名前を変える・消す
-                    if (key != null) Icon(Icons.Default.Edit, "「$key」を編集", Modifier.padding(start = 8.dp).size(36.dp).clip(CircleShape)
-                        .clickable { onEdit(key) }.padding(8.dp), tint = c.blue)
-                    else Spacer(Modifier.width(44.dp))
-                }
-                if (i < rows.lastIndex) Box(Modifier.fillMaxWidth().padding(start = 16.dp).height(0.5.dp).background(c.line))
-            }
-        }
-    }
-}
 
 /** ラベルの名前を変える・消す（null を返すと消す）。消すときはもう一度確かめる */
 @Composable
@@ -513,41 +534,95 @@ private fun LabelRenameDialog(old: String, count: Int, onDismiss: () -> Unit, on
     )
 }
 
-/** 選んだ人のラベルを付ける・外す。全員に付いているラベルにはチェック。押すと付け外し、新しい名前も入れられる */
+
+/** 新しいラベルの名前を聞く（そのあと人を選ぶ） */
 @Composable
-private fun LabelDialog(labels: List<String>, people: List<Person>, c: Ios, onDismiss: () -> Unit, onSet: (String, Boolean) -> Unit) {
+private fun NewLabelDialog(onDismiss: () -> Unit, onOk: (String) -> Unit) {
     var name by remember { mutableStateOf("") }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("${people.size}人のラベル") },
+        title = { Text("新しいラベル") },
         text = {
-            Column(Modifier.verticalScroll(rememberScrollState())) {
-                labels.forEach { l ->
-                    val n = people.count { l in it.labels }
-                    Row(Modifier.fillMaxWidth().clickable { onSet(l, n < people.size) }.padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.size(22.dp).clip(CircleShape).background(if (n == people.size) c.blue else Color.Transparent)
-                            .then(if (n == people.size) Modifier else Modifier.border(1.5.dp, c.sub, CircleShape)), contentAlignment = Alignment.Center) {
-                            if (n == people.size) Icon(Icons.Default.Check, null, Modifier.size(16.dp), tint = Color.White)
-                            else if (n > 0) Box(Modifier.size(8.dp).clip(CircleShape).background(c.sub))
-                        }
-                        Spacer(Modifier.width(12.dp))
-                        Text(l, Modifier.weight(1f), fontSize = 17.sp)
-                        if (n in 1 until people.size) Text("${n}人", color = c.sub, fontSize = 13.sp)
-                    }
-                }
+            Column {
+                OutlinedTextField(name, { name = it }, label = { Text("名前（例：家族・仕事）") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 Spacer(Modifier.height(8.dp))
-                OutlinedTextField(name, { name = it }, label = { Text("新しいラベル") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                Text("次の画面で、入れる人を選びます")
             }
         },
-        confirmButton = { TextButton(onClick = { if (name.isNotBlank()) { onSet(name.trim(), true); name = "" } }, enabled = name.isNotBlank()) { Text("付ける") } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("閉じる") } },
+        confirmButton = { TextButton(onClick = { onOk(name.trim()) }, enabled = name.isNotBlank()) { Text("人を選ぶ") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("やめる") } },
     )
 }
 
+/**
+ * 選んだ人（1人でも）のラベル。押すたびに「全員に付ける ⇄ 全員から外す」が切り替わり（一部の人だけのものは「−」）、
+ * 「完了」でまとめて反映。新しいラベルもここで作れる
+ */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun Pill(text: String, on: Boolean, c: Ios, dot: Color? = null, onClick: () -> Unit) {
+private fun LabelApplySheet(labels: List<String>, people: Map<Long, List<String>>, c: Ios, onDismiss: () -> Unit, onDone: (Map<String, Pair<Set<Long>, Set<Long>>>) -> Unit) {
+    // ラベル → true（全員）/ false（だれも）/ null（一部の人。まだ触っていない）
+    val start = remember(labels, people) {
+        labels.associateWith { l -> people.values.count { l in it }.let { n -> if (n == people.size) true else if (n == 0) false else null } }
+    }
+    var state by remember(start) { mutableStateOf(start) }
+    var newName by remember { mutableStateOf("") }
+    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = c.grouped) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("やめる", Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClick = onDismiss).padding(horizontal = 12.dp, vertical = 6.dp), color = c.blue, fontSize = 17.sp)
+            Text(if (people.size == 1) "ラベル" else "${people.size}人のラベル", Modifier.weight(1f), color = c.label, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
+            Text("完了", Modifier.clip(RoundedCornerShape(8.dp)).clickable {
+                val ids = people.keys
+                onDone(state.mapNotNull { (l, v) ->
+                    when (v) {
+                        true -> l to (ids.filter { l !in people.getValue(it) }.toSet() to emptySet<Long>())
+                        false -> l to (emptySet<Long>() to ids.filter { l in people.getValue(it) }.toSet())
+                        null -> null
+                    }
+                }.toMap())
+            }.padding(horizontal = 12.dp, vertical = 6.dp), color = c.blue, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+        }
+        Column(Modifier.padding(16.dp).padding(bottom = 24.dp).fillMaxWidth().verticalScroll(rememberScrollState())) {
+            if (state.isNotEmpty()) Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(c.card)) {
+                val keys = state.keys.toList()
+                keys.forEachIndexed { i, l ->
+                    val v = state[l]
+                    Row(Modifier.fillMaxWidth().clickable { state = state + (l to (v != true)) }.padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.size(24.dp).clip(CircleShape).background(if (v != false) c.blue else Color.Transparent)
+                            .then(if (v == false) Modifier.border(1.5.dp, c.sub, CircleShape) else Modifier), contentAlignment = Alignment.Center) {
+                            if (v == true) Icon(Icons.Default.Check, null, Modifier.size(16.dp), tint = Color.White)
+                            if (v == null) Box(Modifier.width(10.dp).height(2.dp).background(Color.White))
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Text(l, Modifier.weight(1f), color = c.label, fontSize = 17.sp)
+                        if (v == null) Text("${people.values.count { l in it }}人だけ", color = c.sub, fontSize = 13.sp)
+                    }
+                    if (i < keys.lastIndex) Box(Modifier.fillMaxWidth().padding(start = 52.dp).height(0.5.dp).background(c.line))
+                }
+            }
+            Spacer(Modifier.height(16.dp))
+            Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(c.card).padding(start = 16.dp, end = 8.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.weight(1f).padding(vertical = 12.dp)) {
+                    if (newName.isEmpty()) Text("新しいラベル", color = c.sub, fontSize = 17.sp)
+                    BasicTextField(newName, { newName = it }, singleLine = true, textStyle = TextStyle(color = c.label, fontSize = 17.sp),
+                        cursorBrush = SolidColor(c.blue), modifier = Modifier.fillMaxWidth())
+                }
+                Text("追加", Modifier.clip(RoundedCornerShape(8.dp)).clickable(enabled = newName.isNotBlank()) {
+                    state = state + (newName.trim() to true); newName = ""
+                }.padding(horizontal = 12.dp, vertical = 8.dp), color = if (newName.isNotBlank()) c.blue else c.sub, fontSize = 17.sp)
+            }
+            Text("押すと「付ける ⇄ 外す」が切り替わります。「完了」で反映します", Modifier.padding(horizontal = 16.dp, vertical = 8.dp), color = c.sub, fontSize = 13.sp)
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun Pill(text: String, on: Boolean, c: Ios, dot: Color? = null, onLongClick: (() -> Unit)? = null, onClick: () -> Unit) {
     Row(
-        Modifier.clip(RoundedCornerShape(50)).background(if (on) c.blue else c.fill).clickable(onClick = onClick).padding(horizontal = 12.dp, vertical = 6.dp),
+        Modifier.clip(RoundedCornerShape(50)).background(if (on) c.blue else c.fill).combinedClickable(onClick = onClick, onLongClick = onLongClick).padding(horizontal = 12.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         dot?.let { Box(Modifier.size(8.dp).clip(CircleShape).background(if (on) Color.White else it)); Spacer(Modifier.width(6.dp)) }
@@ -613,6 +688,10 @@ fun ContactDetailScreen(id: Long, onBack: () -> Unit, onOpenCard: (String) -> Un
     var detail by remember { mutableStateOf<ContactsReader.Detail?>(null) }
     var loaded by remember { mutableStateOf(false) }
     var pick by remember { mutableStateOf<Pair<String, List<String>>?>(null) }
+    var labelSheet by remember { mutableStateOf(false) }
+    var allLabels by remember { mutableStateOf(listOf<String>()) }
+    val scope = rememberCoroutineScope()
+    LaunchedEffect(version) { allLabels = withContext(Dispatchers.IO) { runCatching { io.github.barista9409.meishi.contacts.Labels(ctx).titles().values.distinct().sorted() }.getOrDefault(emptyList()) } }
     // 編集で連絡先がつながり直すと ID が変わるので、そのときは lookup キーで探し直す
     var currentId by remember(id) { mutableStateOf(id) }
     LaunchedEffect(id, version) {
@@ -692,12 +771,32 @@ fun ContactDetailScreen(id: Long, onBack: () -> Unit, onOpenCard: (String) -> Un
             }
             if (d.events.isNotEmpty()) Group(c) { d.events.forEachIndexed { i, e -> Field(e.label, e.value, c); if (i < d.events.lastIndex) Divider(c) } }
             if (d.note.isNotBlank()) Group(c) { Field("メモ", d.note, c) }
-            if (p.labels.isNotEmpty()) Group(c) { Field("ラベル", p.labels.joinToString("・"), c) }
+            // ラベル：押すと付け外しの一覧
+            Group(c) {
+                Row(Modifier.fillMaxWidth().clickable { labelSheet = true }.padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("ラベル", color = c.label, fontSize = 13.sp)
+                        Text(p.labels.joinToString("・").ifEmpty { "なし" }, color = if (p.labels.isEmpty()) c.sub else c.label, fontSize = 17.sp)
+                    }
+                    Text("編集", color = c.blue, fontSize = 17.sp)
+                }
+            }
             Group(c) {
                 if (p.cardUid != null) { Link("名刺を見る", c) { onOpenCard(p.cardUid) }; Divider(c) }
                 Link("連絡先アプリで開く", c) { launch(ctx, Intent(Intent.ACTION_VIEW, ContactsReader.viewUri(p))) }
             }
             Text(p.accounts.joinToString("・") { it.label } + " の連絡先", Modifier.padding(horizontal = 32.dp, vertical = 4.dp), color = c.sub, fontSize = 13.sp)
+        }
+    }
+    val dl = detail
+    if (labelSheet && dl != null) LabelApplySheet(allLabels, mapOf(currentId to dl.person.labels), c, onDismiss = { labelSheet = false }) { changes ->
+        labelSheet = false
+        scope.launch {
+            withContext(Dispatchers.IO) {
+                runCatching { val l = io.github.barista9409.meishi.contacts.Labels(ctx); changes.forEach { (t, ch) -> l.set(ch.first, t, true); l.set(ch.second, t, false) } }
+            }
+            version++
+            io.github.barista9409.meishi.sync.SyncWorker.requestSoon(ctx)
         }
     }
     pick?.let { (what, list) ->
