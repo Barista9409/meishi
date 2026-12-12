@@ -32,6 +32,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -322,30 +324,37 @@ fun ContactsScreen(onOpen: (Long) -> Unit, onOpenCard: (String) -> Unit, onSetti
         val allLabels = remember(people) { people.flatMap { it.labels }.groupingBy { it }.eachCount().toSortedMap() }
         // 絞り込み中のラベルがなくなったら（消した・名前を変えたなど）絞り込みをやめる
         LaunchedEffect(allLabels) { if (labelFilter != null && labelFilter !in allLabels && members == null) labelFilter = null }
-        if (members == null) androidx.compose.foundation.lazy.LazyRow(
-            Modifier.fillMaxWidth().padding(vertical = 2.dp), contentPadding = PaddingValues(horizontal = 16.dp),
+        var labelPick by remember { mutableStateOf(false) }
+        if (members == null) Row(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically,
         ) {
-            item {
-                Row(
-                    Modifier.widthIn(max = 220.dp).clip(RoundedCornerShape(50)).background(if (current != null) c.blue else c.fill)
-                        .clickable { chooser = true }.padding(start = 12.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    val fg = if (current != null) Color.White else c.label
-                    current?.let { Box(Modifier.size(8.dp).clip(CircleShape).background(Color.White)); Spacer(Modifier.width(6.dp)) }
-                    Text(current?.label ?: "すべて", color = fg, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-                    Icon(Icons.Default.ArrowDropDown, "アカウントを選ぶ", Modifier.size(20.dp), tint = fg)
-                }
+            // アカウント（押すと下から縦の一覧）
+            Row(
+                Modifier.weight(1f, fill = false).clip(RoundedCornerShape(50)).background(if (current != null) c.blue else c.fill)
+                    .clickable { chooser = true }.padding(start = 12.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                val fg = if (current != null) Color.White else c.label
+                current?.let { Box(Modifier.size(8.dp).clip(CircleShape).background(Color.White)); Spacer(Modifier.width(6.dp)) }
+                Text(current?.label ?: "すべて", color = fg, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                Icon(Icons.Default.ArrowDropDown, "アカウントを選ぶ", Modifier.size(20.dp), tint = fg)
             }
-            item { Pill("ピン止め", starredOnly, c) { starredOnly = !starredOnly } }
-            allLabels.forEach { (l, n) ->
-                item(key = "l_$l") {
-                    Pill("$l $n", labelFilter == l, c, onLongClick = { labelRename = l }) { labelFilter = if (labelFilter == l) null else l }
-                }
+            Pill("ピン止め", starredOnly, c) { starredOnly = !starredOnly }
+            // ラベル（押すと下から縦の一覧。選んでいるラベルはその色に）
+            val lc = labelFilter?.let { labelColor(it) }
+            Row(
+                Modifier.weight(1f, fill = false).clip(RoundedCornerShape(50)).background(lc ?: c.fill)
+                    .clickable { labelPick = true }.padding(start = 12.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                val fg = if (lc != null) Color.White else c.label
+                Text(labelFilter ?: "ラベル", color = fg, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                Icon(Icons.Default.ArrowDropDown, "ラベルを選ぶ", Modifier.size(20.dp), tint = fg)
             }
-            item { Pill("＋ ラベル", false, c) { labelNew = true } }
         }
+        if (labelPick) LabelPickSheet(allLabels, labelFilter, c, onDismiss = { labelPick = false },
+            onEdit = { labelPick = false; labelRename = it }, onNew = { labelPick = false; labelNew = true }) { labelFilter = it; labelPick = false }
         // ラベルで絞り込んでいるときは、その人たちを選び直す・名前を変える
         val lf = labelFilter
         if (lf != null && members == null && !selecting) Row(
@@ -535,6 +544,54 @@ private fun LabelRenameDialog(old: String, count: Int, onDismiss: () -> Unit, on
 }
 
 
+/** ラベルの色（名前から決まるので、いつも同じ色） */
+private val LABEL_COLORS = listOf(
+    Color(0xFFFF3B30), Color(0xFFFF9500), Color(0xFFFFCC00), Color(0xFF34C759), Color(0xFF00C7BE), Color(0xFF30B0C7),
+    Color(0xFF32ADE6), Color(0xFF007AFF), Color(0xFF5856D6), Color(0xFFAF52DE), Color(0xFFFF2D55), Color(0xFFA2845E),
+)
+private fun labelColor(name: String): Color = LABEL_COLORS[Math.floorMod(name.hashCode(), LABEL_COLORS.size)]
+
+/** 色付きの小さな札 */
+@Composable
+private fun LabelTag(name: String, big: Boolean = false) {
+    val col = labelColor(name)
+    Text(name, Modifier.padding(start = 6.dp).widthIn(max = if (big) 200.dp else 96.dp).clip(RoundedCornerShape(6.dp)).background(col.copy(alpha = 0.18f))
+        .padding(horizontal = 6.dp, vertical = 1.dp), color = col, fontSize = if (big) 15.sp else 12.sp, fontWeight = FontWeight.SemiBold,
+        maxLines = 1, overflow = TextOverflow.Ellipsis)
+}
+
+/** 絞り込むラベルを選ぶ（下から出る縦の一覧）。鉛筆で名前を変える・消す、いちばん下で新しく作る */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun LabelPickSheet(labels: Map<String, Int>, selected: String?, c: Ios, onDismiss: () -> Unit, onEdit: (String) -> Unit, onNew: () -> Unit, onPick: (String?) -> Unit) {
+    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = c.grouped) {
+        Text("ラベル", Modifier.fillMaxWidth().padding(bottom = 8.dp), color = c.label, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
+        Column(Modifier.padding(horizontal = 16.dp).padding(bottom = 32.dp).fillMaxWidth().verticalScroll(rememberScrollState())) {
+            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(c.card)) {
+                val rows = listOf<String?>(null) + labels.keys
+                rows.forEachIndexed { i, key ->
+                    Row(Modifier.fillMaxWidth().clickable { onPick(key) }.padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 4.dp).heightIn(min = 44.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.size(12.dp).clip(CircleShape).background(key?.let { labelColor(it) } ?: c.sub))
+                        Spacer(Modifier.width(12.dp))
+                        Text(key ?: "すべて", Modifier.weight(1f), color = c.label, fontSize = 17.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        if (key != null) Text("${labels[key]}", color = c.sub, fontSize = 15.sp)
+                        Box(Modifier.width(28.dp), contentAlignment = Alignment.CenterEnd) {
+                            if (selected == key) Icon(Icons.Default.Check, "選んでいる", Modifier.size(20.dp), tint = c.blue)
+                        }
+                        if (key != null) Icon(Icons.Default.Edit, "「$key」の名前を変える・消す", Modifier.size(40.dp).clip(CircleShape).clickable { onEdit(key) }.padding(10.dp), tint = c.blue)
+                        else Spacer(Modifier.width(40.dp))
+                    }
+                    if (i < rows.lastIndex) Box(Modifier.fillMaxWidth().padding(start = 40.dp).height(0.5.dp).background(c.line))
+                }
+            }
+            Spacer(Modifier.height(16.dp))
+            Text("＋ 新しいラベル", Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(c.card).clickable(onClick = onNew).padding(16.dp),
+                color = c.blue, fontSize = 17.sp)
+        }
+    }
+}
+
 /** 新しいラベルの名前を聞く（そのあと人を選ぶ） */
 @Composable
 private fun NewLabelDialog(onDismiss: () -> Unit, onOk: (String) -> Unit) {
@@ -589,7 +646,7 @@ private fun LabelApplySheet(labels: List<String>, people: Map<Long, List<String>
                     val v = state[l]
                     Row(Modifier.fillMaxWidth().clickable { state = state + (l to (v != true)) }.padding(horizontal = 16.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.size(24.dp).clip(CircleShape).background(if (v != false) c.blue else Color.Transparent)
+                        Box(Modifier.size(24.dp).clip(CircleShape).background(if (v != false) labelColor(l) else Color.Transparent)
                             .then(if (v == false) Modifier.border(1.5.dp, c.sub, CircleShape) else Modifier), contentAlignment = Alignment.Center) {
                             if (v == true) Icon(Icons.Default.Check, null, Modifier.size(16.dp), tint = Color.White)
                             if (v == null) Box(Modifier.width(10.dp).height(2.dp).background(Color.White))
@@ -662,14 +719,18 @@ private fun PersonRow(
             }
             val name = p.name.ifEmpty { p.company.ifEmpty { p.phone.ifEmpty { "（名前なし）" } } }
             val parts = name.split(Regex("[ 　]"), limit = 2)
-            Text(
-                buildAnnotatedString {
-                    withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) { append(parts[0]) }
-                    if (parts.size > 1) append(" " + parts[1])
-                },
-                Modifier.weight(1f), color = c.label, fontSize = 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
-            )
-            if (p.labels.isNotEmpty()) Text(p.labels.joinToString("・"), Modifier.padding(start = 6.dp).widthIn(max = 120.dp), color = c.sub, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    buildAnnotatedString {
+                        withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) { append(parts[0]) }
+                        if (parts.size > 1) append(" " + parts[1])
+                    },
+                    Modifier.weight(1f, fill = false), color = c.label, fontSize = 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+                // ラベルは名前のすぐ右に、色付きの小さな札で
+                p.labels.take(2).forEach { LabelTag(it) }
+                if (p.labels.size > 2) Text("+${p.labels.size - 2}", Modifier.padding(start = 4.dp), color = c.sub, fontSize = 12.sp)
+            }
             if (p.starred) Icon(Icons.Default.PushPin, "ピン止め", Modifier.size(14.dp), tint = c.sub)
             if (accounts.size > 1) p.accounts.forEach { a -> Box(Modifier.padding(start = 4.dp).size(6.dp).clip(CircleShape).background(colorOf(a, accounts))) }
             if (onCard != null && !selecting) Text("名刺", Modifier.padding(start = 8.dp).clip(RoundedCornerShape(6.dp)).clickable(onClick = onCard).padding(horizontal = 4.dp, vertical = 2.dp),
@@ -776,7 +837,10 @@ fun ContactDetailScreen(id: Long, onBack: () -> Unit, onOpenCard: (String) -> Un
                 Row(Modifier.fillMaxWidth().clickable { labelSheet = true }.padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text("ラベル", color = c.label, fontSize = 13.sp)
-                        Text(p.labels.joinToString("・").ifEmpty { "なし" }, color = if (p.labels.isEmpty()) c.sub else c.label, fontSize = 17.sp)
+                        if (p.labels.isEmpty()) Text("なし", color = c.sub, fontSize = 17.sp)
+                        else androidx.compose.foundation.layout.FlowRow(Modifier.padding(top = 4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            p.labels.forEach { Box(Modifier.offset(x = (-6).dp)) { LabelTag(it, big = true) } }
+                        }
                     }
                     Text("編集", color = c.blue, fontSize = 17.sp)
                 }
