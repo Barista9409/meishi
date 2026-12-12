@@ -37,6 +37,23 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.automirrored.filled.ArrowBackIos
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.sp
 import io.github.barista9409.meishi.backup.Backup
 import io.github.barista9409.meishi.contacts.ContactsRepoSync
 import io.github.barista9409.meishi.data.CardRepository
@@ -88,65 +105,58 @@ fun ChangesScreen(onBack: () -> Unit) {
         reload++
     }
 
-    Scaffold(topBar = {
-        TopAppBar(
-            title = { Text("最近の変更") },
-            navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "戻る") } },
-        )
-    }) { pad ->
-        LazyColumn(Modifier.fillMaxSize().padding(pad)) {
+    val c = ios()
+    val clock = remember { SimpleDateFormat("HH:mm", Locale.JAPAN) }
+    // 日付ごとにまとめる（今日・昨日・それより前は「12月11日（木）」）
+    val days = remember(entries) { entries.groupBy { dayOf(it.at) }.toList() }
+    Column(Modifier.fillMaxSize().background(c.grouped).statusBarsPadding().navigationBarsPadding()) {
+        Row(Modifier.fillMaxWidth().height(44.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClick = onBack).padding(horizontal = 8.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBackIos, null, Modifier.size(20.dp), tint = c.blue)
+                Text("設定", color = c.blue, fontSize = 17.sp)
+            }
+        }
+        Text("最近の変更", Modifier.padding(horizontal = 16.dp), fontSize = 34.sp, fontWeight = FontWeight.Bold, color = c.label)
+        Text("30日のあいだ、1件ずつ戻せます", Modifier.padding(horizontal = 16.dp, vertical = 4.dp), color = c.sub, fontSize = 15.sp)
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 32.dp)) {
             if (vanished.isNotEmpty()) item {
-                Card(Modifier.fillMaxWidth().padding(16.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) {
-                    Column(Modifier.padding(16.dp)) {
-                        Text("端末から連絡先が ${vanished.size} 件消えました", style = MaterialTheme.typography.titleMedium)
-                        Text("このアプリの外（連絡先アプリ・Google の同期など）で一度に消えたので、GitHub には残してあります。間違いなら「端末に戻す」、消してよければ「GitHub からも消す」を押してください",
-                            style = MaterialTheme.typography.bodySmall)
-                        Spacer(Modifier.padding(4.dp))
-                        Text(vanished.take(30).joinToString("、") { it.second } + if (vanished.size > 30) " ほか ${vanished.size - 30} 件" else "",
-                            style = MaterialTheme.typography.bodyMedium)
-                        Row(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button(onClick = { ContactsRepoSync(ctx).restoreVanished(); SyncWorker.runNow(ctx); reload++; message = "次の同期で、GitHub の中身から端末に戻します（写真は戻りません）" }) { Text("端末に戻す") }
-                            OutlinedButton(onClick = { ContactsRepoSync(ctx).approveVanished(); SyncWorker.runNow(ctx); reload++; message = "次の同期で GitHub からも消します。30日はここから戻せます" }) { Text("GitHub からも消す") }
-                        }
-                    }
-                }
+                Confirm(c, "端末から ${vanished.size} 件消えました", "GitHub には残してあります", vanished.map { it.second },
+                    "端末に戻す", { ContactsRepoSync(ctx).restoreVanished(); SyncWorker.runNow(ctx); reload++; message = "次の同期で端末に戻します（写真は戻りません）" },
+                    "GitHub からも消す", { ContactsRepoSync(ctx).approveVanished(); SyncWorker.runNow(ctx); reload++; message = "次の同期で GitHub からも消します" })
             }
             if (pending.isNotEmpty()) item {
-                Card(Modifier.fillMaxWidth().padding(16.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) {
-                    Column(Modifier.padding(16.dp)) {
-                        Text("GitHub で連絡先が ${pending.size} 件消されました", style = MaterialTheme.typography.titleMedium)
-                        Text("一度にたくさん消えたので、まだ端末からは消していません。消してよければ「消す」を、間違いなら「残す」を押してください（残すと GitHub に戻します）",
-                            style = MaterialTheme.typography.bodySmall)
-                        Spacer(Modifier.padding(4.dp))
-                        Text(pending.take(30).joinToString("、") { it.second } + if (pending.size > 30) " ほか ${pending.size - 30} 件" else "",
-                            style = MaterialTheme.typography.bodyMedium)
-                        Row(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button(onClick = { ContactsRepoSync(ctx).approvePending(); SyncWorker.runNow(ctx); reload++; message = "次の同期で消します。消したあとも30日はここから戻せます" }) { Text("消す") }
-                            OutlinedButton(onClick = { ContactsRepoSync(ctx).rejectPending(); SyncWorker.runNow(ctx); reload++; message = "残します。GitHub にも送り直します" }) { Text("残す") }
-                        }
-                    }
-                }
+                Confirm(c, "GitHub で ${pending.size} 件消されました", "端末からはまだ消していません", pending.map { it.second },
+                    "残す", { ContactsRepoSync(ctx).rejectPending(); SyncWorker.runNow(ctx); reload++; message = "残します。GitHub にも戻します" },
+                    "端末からも消す", { ContactsRepoSync(ctx).approvePending(); SyncWorker.runNow(ctx); reload++; message = "次の同期で消します。ここから戻せます" })
             }
             if (entries.isEmpty()) item {
-                Text("まだありません。AI などが GitHub で名刺や連絡先を直したときと、連絡先の画面で連絡先を消したときに、ここに出ます（30日のあいだ戻せます）",
-                    Modifier.padding(16.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("まだありません", Modifier.fillMaxWidth().padding(32.dp), color = c.sub, fontSize = 17.sp, textAlign = TextAlign.Center)
             }
-            items(entries, key = { it.key }) { e ->
-                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
-                    Column(Modifier.weight(1f)) {
-                        Text(e.title, style = MaterialTheme.typography.bodyLarge)
-                        val where = when {
-                            e.kind == ChangeLog.Kind.CARD -> "名刺"
-                            e.action == ChangeLog.MOVED -> "連絡先（${e.folder} → ${e.after}）"
-                            else -> "連絡先（${e.folder}）"
-                        }
-                        Text("${time.format(Date(e.at))}　$where を${e.action}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    Spacer(Modifier.width(8.dp))
-                    if (e.undone) Text("戻しました", Modifier.padding(top = 8.dp), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    else TextButton(onClick = { ask = e }) { Text("戻す") }
+            days.forEach { (day, list) ->
+                item(key = "d_$day") {
+                    Text(day, Modifier.padding(start = 32.dp, top = 20.dp, bottom = 6.dp), color = c.sub, fontSize = 13.sp)
                 }
-                HorizontalDivider()
+                item(key = "g_$day") {
+                    Column(Modifier.padding(horizontal = 16.dp).fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(c.card)) {
+                        list.forEachIndexed { i, e ->
+                            val (word, color) = actionOf(e.action)
+                            Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                // 何をしたかは色の札で
+                                Text(word, Modifier.width(56.dp).clip(RoundedCornerShape(6.dp)).background(color.copy(alpha = 0.18f)).padding(vertical = 2.dp),
+                                    color = color, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center, maxLines = 1)
+                                Spacer(Modifier.width(12.dp))
+                                Column(Modifier.weight(1f)) {
+                                    Text(e.title.ifBlank { "（名前なし）" }, color = if (e.undone) c.sub else c.label, fontSize = 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(clock.format(Date(e.at)) + "・" + if (e.kind == ChangeLog.Kind.CARD) "名刺" else "連絡先", color = c.sub, fontSize = 13.sp)
+                                }
+                                if (e.undone) Text("戻した", Modifier.padding(horizontal = 8.dp), color = c.sub, fontSize = 15.sp)
+                                else Text("戻す", Modifier.clip(RoundedCornerShape(50)).background(c.fill).clickable { ask = e }.padding(horizontal = 14.dp, vertical = 6.dp),
+                                    color = c.blue, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                            if (i < list.lastIndex) Box(Modifier.fillMaxWidth().padding(start = 84.dp).height(0.5.dp).background(c.line))
+                        }
+                    }
+                }
             }
         }
     }
@@ -155,17 +165,56 @@ fun ChangesScreen(onBack: () -> Unit) {
         AlertDialog(
             onDismissRequest = { ask = null },
             text = { Text(when (e.action) {
-                ChangeLog.ADDED -> "足された「${e.title}」を消します。よろしいですか？"
-                ChangeLog.DELETED, ChangeLog.DELETED_HERE -> "消した「${e.title}」を元に戻します。よろしいですか？"
-                ChangeLog.VANISHED -> "消えた「${e.title}」を、GitHub に残っていた中身から端末に戻します（写真は戻りません）。よろしいですか？"
-                ChangeLog.MOVED -> "「${e.title}」を ${e.folder} に戻します。よろしいですか？"
-                else -> "「${e.title}」を直す前の中身に戻します。よろしいですか？"
+                ChangeLog.ADDED -> "足された「${e.title}」を消して、足す前に戻しますか？"
+                ChangeLog.MOVED -> "「${e.title}」を前のアカウントに戻しますか？"
+                ChangeLog.EDITED -> "「${e.title}」を直す前に戻しますか？"
+                else -> "「${e.title}」を元に戻しますか？"
             }) },
             confirmButton = { TextButton(onClick = { ask = null; undo(e) }) { Text("戻す") } },
             dismissButton = { TextButton(onClick = { ask = null }) { Text("やめる") } },
         )
     }
     message?.let { m -> AlertDialog(onDismissRequest = { message = null }, text = { Text(m) }, confirmButton = { TextButton(onClick = { message = null }) { Text("OK") } }) }
+}
+
+/** 日付の見出し */
+private fun dayOf(t: Long): String {
+    val cal = java.util.Calendar.getInstance()
+    val today = cal.apply { timeInMillis = System.currentTimeMillis() }.get(java.util.Calendar.DAY_OF_YEAR) to cal.get(java.util.Calendar.YEAR)
+    val c = java.util.Calendar.getInstance().apply { timeInMillis = t }
+    val d = c.get(java.util.Calendar.DAY_OF_YEAR) to c.get(java.util.Calendar.YEAR)
+    val y = java.util.Calendar.getInstance().apply { add(java.util.Calendar.DAY_OF_YEAR, -1) }
+    return when {
+        d == today -> "今日"
+        d == (y.get(java.util.Calendar.DAY_OF_YEAR) to y.get(java.util.Calendar.YEAR)) -> "昨日"
+        else -> SimpleDateFormat("M月d日（E）", Locale.JAPAN).format(Date(t))
+    }
+}
+
+/** 何をしたか（短いことばと色） */
+private fun actionOf(a: String): Pair<String, Color> = when (a) {
+    ChangeLog.ADDED -> "追加" to Color(0xFF34C759)
+    ChangeLog.EDITED -> "変更" to Color(0xFF007AFF)
+    ChangeLog.MOVED -> "移動" to Color(0xFFAF52DE)
+    ChangeLog.VANISHED -> "消えた" to Color(0xFFFF9500)
+    ChangeLog.DELETED_HERE -> "削除" to Color(0xFFFF3B30)
+    else -> "削除" to Color(0xFFFF3B30)
+}
+
+/** 確かめ待ちのまとまり（白い角丸） */
+@Composable
+private fun Confirm(c: Ios, title: String, note: String, names: List<String>, first: String, onFirst: () -> Unit, second: String, onSecond: () -> Unit) {
+    Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp).fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(c.card).padding(16.dp)) {
+        Text(title, color = Color(0xFFFF9500), fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+        Text(note, color = c.sub, fontSize = 13.sp)
+        Text(names.take(30).joinToString("、") + if (names.size > 30) " ほか ${names.size - 30} 件" else "", Modifier.padding(vertical = 8.dp), color = c.label, fontSize = 15.sp)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(first, Modifier.clip(RoundedCornerShape(10.dp)).background(c.blue).clickable(onClick = onFirst).padding(horizontal = 16.dp, vertical = 8.dp),
+                color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+            Text(second, Modifier.clip(RoundedCornerShape(10.dp)).background(c.fill).clickable(onClick = onSecond).padding(horizontal = 16.dp, vertical = 8.dp),
+                color = Color(0xFFFF3B30), fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+        }
+    }
 }
 
 /** 名刺の変更を戻す。画像がもうないときは今の画像のまま */
