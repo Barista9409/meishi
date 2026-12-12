@@ -76,14 +76,14 @@ class ContactsReader(private val context: Context) {
         // 連絡先ごとのアカウント
         val accounts = mutableMapOf<Long, MutableSet<Account>>()
         cr.query(RawContacts.CONTENT_URI, arrayOf(RawContacts.CONTACT_ID, RawContacts.ACCOUNT_TYPE, RawContacts.ACCOUNT_NAME),
-            "${RawContacts.DELETED} = 0", null, null)?.use { c ->
+            "${RawContacts.DELETED} = 0 AND $NOT_EXCLUDED", null, null)?.use { c ->
             while (c.moveToNext()) accounts.getOrPut(c.getLong(0)) { linkedSetOf() } += Account(c.getString(1), c.getString(2))
         }
         // 所属先・最初の電話・最初のメール・名刺の印・よみ
         val company = mutableMapOf<Long, String>(); val phone = mutableMapOf<Long, String>(); val email = mutableMapOf<Long, String>()
         val card = mutableMapOf<Long, String>(); val extra = mutableMapOf<Long, StringBuilder>()
         cr.query(Data.CONTENT_URI, arrayOf(Data.CONTACT_ID, Data.MIMETYPE, Data.DATA1, Data.DATA9),
-            "${Data.MIMETYPE} IN (?,?,?,?,?)",
+            "${Data.MIMETYPE} IN (?,?,?,?,?) AND $NOT_EXCLUDED",
             arrayOf(Organization.CONTENT_ITEM_TYPE, Phone.CONTENT_ITEM_TYPE, Email.CONTENT_ITEM_TYPE, Note.CONTENT_ITEM_TYPE, StructuredName.CONTENT_ITEM_TYPE), null)?.use { c ->
             while (c.moveToNext()) {
                 val id = c.getLong(0); val v = c.getString(2).orEmpty()
@@ -103,6 +103,8 @@ class ContactsReader(private val context: Context) {
             Contacts.PHOTO_THUMBNAIL_URI, Contacts.STARRED), null, null, "${Contacts.SORT_KEY_PRIMARY} COLLATE LOCALIZED")?.use { c ->
             while (c.moveToNext()) {
                 val id = c.getLong(0)
+                // Google Meet の連絡先しかない人は出さない
+                if (id !in accounts) continue
                 val name = c.getString(2).orEmpty()
                 out += Person(
                     id = id, lookupKey = c.getString(1).orEmpty(), name = name, sortKey = c.getString(3).orEmpty().ifEmpty { name },
@@ -122,7 +124,7 @@ class ContactsReader(private val context: Context) {
         val websites = mutableListOf<String>(); val events = mutableListOf<Item>()
         var kana = ""; var department = ""; var title = ""; var note = ""
         val res = context.resources
-        context.contentResolver.query(Data.CONTENT_URI, null, "${Data.CONTACT_ID} = ?", arrayOf(id.toString()), null)?.use { c ->
+        context.contentResolver.query(Data.CONTENT_URI, null, "${Data.CONTACT_ID} = ? AND $NOT_EXCLUDED", arrayOf(id.toString()), null)?.use { c ->
             val mime = c.getColumnIndexOrThrow(Data.MIMETYPE)
             fun s(col: String) = c.getColumnIndex(col).takeIf { it >= 0 }?.let { c.getString(it) }.orEmpty()
             fun i(col: String) = c.getColumnIndex(col).takeIf { it >= 0 }?.let { c.getInt(it) } ?: 0
@@ -156,6 +158,13 @@ class ContactsReader(private val context: Context) {
     )?.use { if (it.moveToFirst()) it.getLong(0) else null }
 
     companion object {
+        /**
+         * まったく扱わない連絡先の種類：Google Meet（tachyon）が自動で作るもの。
+         * 本人が使っていないので、画面・同期・バックアップのどこにも出さない
+         */
+        fun isExcluded(type: String?) = type != null && "tachyon" in type
+        private val NOT_EXCLUDED = "(${RawContacts.ACCOUNT_TYPE} IS NULL OR ${RawContacts.ACCOUNT_TYPE} NOT LIKE '%tachyon%')"
+
         /** よく見るアプリのアカウントの名前 */
         fun appName(type: String): String? = when {
             "tachyon" in type -> "Google Meet"

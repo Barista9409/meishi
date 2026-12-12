@@ -74,7 +74,7 @@ class DeviceContacts(private val context: Context) {
         )?.use { c ->
             while (c.moveToNext()) {
                 val type = c.getString(1)
-                if (type != null && (type in readOnly || type.contains("sim", ignoreCase = true))) continue
+                if (type != null && (type in readOnly || type.contains("sim", ignoreCase = true) || ContactsReader.isExcluded(type))) continue
                 raws[c.getLong(0)] = Triple(Acc(type, c.getString(2)), c.getString(3), (c.getInt(4) == 1) to c.getLong(5))
             }
         }
@@ -161,7 +161,7 @@ class DeviceContacts(private val context: Context) {
         val out = linkedMapOf(DEVICE to Acc(null, null))
         var local = false
         fun add(type: String?, name: String?) {
-            if (type == null || type in readOnly || type.contains("sim", true)) return
+            if (type == null || type in readOnly || type.contains("sim", true) || ContactsReader.isExcluded(type)) return
             // 機種の「端末」のアカウント（Samsung など）があれば、端末にはそちらへ入れる
             if (isLocal(type, name)) { if (!local) { out[DEVICE] = Acc(type, name); local = true }; return }
             if (name == null) return
