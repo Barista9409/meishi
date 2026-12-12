@@ -135,7 +135,21 @@ class DeviceContacts(private val context: Context) {
     /** 読むだけのアカウントの種類（連絡先を GitHub に出さず、書き込みもしない） */
     private fun readOnlyTypes(): Set<String> = ContentResolver.getSyncAdapterTypes()
         .filter { it.authority == ContactsContract.AUTHORITY && !it.supportsUploading() }.map { it.accountType }
-        .filter { !isLocal(it, null) }.toSet()
+        .filter { !isLocal(it, null) }.toSet() + appTypes()
+
+    /**
+     * メッセージ・通話アプリ（Google Meet・WhatsApp・LINE など）が自動で作る連絡先の種類。
+     * 本人が管理する連絡先ではないので、GitHub にもバックアップにも入れない（Exchange は仕事の連絡先なので入れる）
+     */
+    private fun appTypes(): Set<String> {
+        val out = mutableSetOf<String>()
+        runCatching {
+            cr.query(RawContacts.CONTENT_URI, arrayOf(RawContacts.ACCOUNT_TYPE), "${RawContacts.ACCOUNT_TYPE} IS NOT NULL", null, null)?.use { c ->
+                while (c.moveToNext()) c.getString(0)?.let { t -> if (ContactsReader.appName(t)?.let { it != "Exchange" } == true) out += t }
+            }
+        }
+        return out
+    }
 
     /** 本人が作ったグループ（ID → 名前）。「マイコンタクト」などの決まったグループは除く */
     private fun userGroups(): Map<Long, String> {
