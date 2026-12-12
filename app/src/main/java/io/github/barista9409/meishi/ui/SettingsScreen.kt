@@ -3,6 +3,7 @@ package io.github.barista9409.meishi.ui
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings as AndroidSettings
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.biometric.BiometricManager
@@ -18,6 +19,14 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.CloudUpload
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.MoveToInbox
+import androidx.compose.material.icons.filled.NewReleases
+import androidx.compose.material.icons.filled.Sync
+import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -38,6 +47,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -201,114 +211,165 @@ fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit, onImport: () -> Unit, 
     LaunchedEffect(Unit) { if (pending != null) updateStatus = "新しい版 ${pending!!.versionName} があります" }
     val today = SimpleDateFormat("yyyyMMdd", Locale.JAPAN).format(Date())
 
+    // 設定は種類ごとのページに分ける。null は一覧（トップ）
+    var page by rememberSaveable { mutableStateOf<String?>(null) }
+    BackHandler(enabled = page != null) { page = null }
+    val pageTitle = when (page) {
+        "sync" -> "GitHub で同期・AI"
+        "backup" -> "バックアップ・書き出し"
+        "import" -> "取り込み・Wantedly People"
+        "security" -> "セキュリティ"
+        "update" -> "アップデート"
+        "about" -> "このアプリについて"
+        else -> "設定"
+    }
+    val onOff = { b: Boolean -> if (b) "オン" else "オフ" }
+    val canLock = remember {
+        BiometricManager.from(ctx).canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_WEAK or BiometricManager.Authenticators.DEVICE_CREDENTIAL) ==
+            BiometricManager.BIOMETRIC_SUCCESS
+    }
+
     Scaffold(topBar = {
-        TopAppBar(title = { Text("設定") }, navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "戻る") } })
+        TopAppBar(title = { Text(pageTitle) }, navigationIcon = {
+            IconButton(onClick = { if (page != null) page = null else onBack() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "戻る") }
+        })
     }) { pad ->
         Column(Modifier.fillMaxSize().padding(pad).verticalScroll(rememberScrollState())) {
             busy?.let { Column(Modifier.padding(16.dp)) { Text(it); LinearProgressIndicator(Modifier.fillMaxWidth()) } }
 
-            Section("アップデート")
-            Text("今の版：${updater.currentVersionName}", Modifier.padding(horizontal = 16.dp))
-            if (settings.lastUpdateCheck > 0) {
-                Text("前回の確認：${SimpleDateFormat("yyyy/MM/dd HH:mm", Locale.JAPAN).format(Date(settings.lastUpdateCheck))}",
-                    Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            if (updateStatus.isNotEmpty()) Text(updateStatus, Modifier.padding(horizontal = 16.dp, vertical = 4.dp), color = MaterialTheme.colorScheme.primary)
-            pending?.let { info ->
-                if (info.notes.isNotBlank()) Text(info.notes, Modifier.padding(horizontal = 16.dp, vertical = 4.dp), style = MaterialTheme.typography.bodySmall)
-                if (downloading) LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth().padding(16.dp))
-                else Button(onClick = { install(info) }, Modifier.padding(horizontal = 16.dp)) { Text("${info.versionName} にアップデート") }
-            }
-            OutlinedButton(onClick = ::checkUpdate, Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) { Text("今すぐ確認") }
-            SwitchRow("毎日自動で確認する", "新しい版があれば通知します", autoCheck) {
-                autoCheck = it; settings.autoUpdateCheck = it; UpdateWorker.schedule(ctx)
-            }
-            SwitchRow("Wi-Fi のときだけ確認する", null, wifiOnly, enabled = autoCheck) {
-                wifiOnly = it; settings.updateWifiOnly = it; UpdateWorker.schedule(ctx)
-            }
-
-            Section("取り込み")
-            ClickRow("Wantedly People から取り込む", "アプリの中で Wantedly にログインし、全員の情報と名刺の画像を取り込みます（何度でも。足りない人だけ足します）", onWantedly)
-            ClickRow("Wantedly People のデータを削除", "このアプリに取り込み済みの人を Wantedly のつながりから消します", onWantedlyDelete)
-            ClickRow("ほかのサービスから取り込む", "Wantedly People などの CSV、vCard（.vcf）、CSV と画像の zip", onImport)
-            ClickRow("バックアップから復元", "このアプリで保存したバックアップ（zip）") { restore.launch(arrayOf("application/zip", "application/octet-stream", "*/*")) }
-
-            Section("GitHub で同期")
-            ClickRow("AI と使う（Claude・ChatGPT）", "名刺の写真から登録・読み取りの直し・整理を AI に頼む手引き") { onGuide(true) }
-            ClickRow(
-                if (syncRepo.isEmpty()) "同期の設定" else "同期先 → $syncRepo",
-                if (syncRepo.isEmpty()) "名刺のデータと画像を、あなたの GitHub の非公開リポジトリと同期します。Claude に写真を送って登録したり、データを整理してもらったりできます"
-                else "名刺を変えると数秒あとに送ります。アプリを開いたときと15分ごとに受け取ります",
-            ) { syncEdit = true }
-            if (syncRepo.isNotEmpty()) {
-                ClickRow(syncStatus ?: if (syncing) "同期を始めています…" else "今すぐ同期", syncResult.ifEmpty { null }) {
-                    syncing = true; io.github.barista9409.meishi.sync.SyncWorker.runNow(ctx)
+            when (page) {
+            null -> {
+                pending?.let { info ->
+                    NavRow(Icons.Default.NewReleases, "新しい版 ${info.versionName} があります", "押すとアップデートの画面を開きます", highlight = true) { page = "update" }
+                    HorizontalDivider()
                 }
+                NavRow(
+                    Icons.Default.Sync, "GitHub で同期・AI",
+                    if (syncRepo.isEmpty()) "未設定。設定すると Claude・ChatGPT に名刺の登録や整理を頼めます"
+                    else listOfNotNull("同期先 $syncRepo", syncStatus ?: syncResult.ifEmpty { null }).joinToString("\n"),
+                ) { page = "sync" }
+                NavRow(
+                    Icons.Default.CloudUpload, "バックアップ・書き出し",
+                    if (backupPlace == null && listPlace == null) "毎日の保存先が未設定。Google ドライブに名刺一覧とデータを保存できます"
+                    else backupResult.ifEmpty { "Google ドライブなどへ毎日保存" },
+                ) { page = "backup" }
+                NavRow(Icons.Default.MoveToInbox, "取り込み・Wantedly People", "Wantedly People・CSV・vCard から取り込む、Wantedly のデータを削除する") { page = "import" }
+                NavRow(Icons.Default.Lock, "セキュリティ", "開くときのロック：${onOff(appLock)}　スクリーンショットの禁止：${onOff(noScreenshot)}") { page = "security" }
+                NavRow(Icons.Default.SystemUpdate, "アップデート", "今の版 ${updater.currentVersionName}　毎日の確認：${onOff(autoCheck)}") { page = "update" }
+                NavRow(Icons.Default.Info, "このアプリについて", "人に教える・AI と使う手引き・使っているライブラリ") { page = "about" }
             }
 
-            Section("バックアップ（Google ドライブなど）")
-            Text(
-                "Google ドライブに「名刺」フォルダを作り、その中に「データ」フォルダを作っておくと分かりやすいです。" +
-                    "名刺一覧は「名刺」フォルダに、データは「データ」フォルダに保存してください。保存の画面では左上のメニューから「ドライブ」を選びます（フォルダは保存の画面のメニューからも作れます）",
-                Modifier.padding(horizontal = 16.dp, vertical = 4.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            ClickRow(
-                if (listPlace == null) "名刺一覧の保存先を選ぶ" else "名刺一覧の保存先を変える",
-                listPlace?.let { "今の保存先 → $it" }
-                    ?: "検索・所属先ごとの一覧・名刺画像の拡大ができる1つの HTML（名刺一覧.html）。パソコンでも見られます",
-            ) { pickListTarget.launch("名刺一覧.html") }
-            ClickRow(
-                if (backupPlace == null) "データの保存先を選ぶ" else "データの保存先を変える",
-                backupPlace?.let { "今の保存先 → $it" }
-                    ?: "復元に使う、名刺のデータと画像をまとめたファイル（meishi-backup.zip）",
-            ) { pickBackupTarget.launch("meishi-backup.zip") }
-            if (backupPlace != null || listPlace != null) {
-                SwitchRow("毎日自動で保存する", "1日1回、同じファイルに上書きします。電池が少ないときは待ちます", backupDaily) {
-                    backupDaily = it; settings.autoBackupDaily = it; io.github.barista9409.meishi.backup.BackupWorker.schedule(ctx)
+            "sync" -> {
+                Note("名刺のデータと画像を、あなたの GitHub の非公開リポジトリと同期します。同期しておくと、Claude や ChatGPT に名刺の写真から登録してもらったり、データを整理してもらったりできます")
+                Section("同期")
+                ClickRow(
+                    if (syncRepo.isEmpty()) "同期の設定" else "同期先 → $syncRepo",
+                    if (syncRepo.isEmpty()) "リポジトリと鍵を入れます"
+                    else "名刺を変えると数秒あとに送ります。アプリを開いたときと15分ごとに受け取ります",
+                ) { syncEdit = true }
+                if (syncRepo.isNotEmpty()) {
+                    ClickRow(syncStatus ?: if (syncing) "同期を始めています…" else "今すぐ同期", syncResult.ifEmpty { null }) {
+                        syncing = true; io.github.barista9409.meishi.sync.SyncWorker.runNow(ctx)
+                    }
                 }
-                ClickRow("今すぐ保存", backupResult.ifEmpty { null }) { backupNow() }
+                Section("AI")
+                ClickRow("AI と使う（Claude・ChatGPT）", "名刺の写真から登録・読み取りの直し・整理を AI に頼む手引き") { onGuide(true) }
             }
-            if (listPlace != null) {
-                Text(
-                    "パソコンで見るとき：ドライブの画面では HTML をそのまま開けないので、名刺一覧.html をダウンロードしてブラウザで開きます（パソコン版ドライブを入れていれば、そのフォルダからダブルクリックで開けます）。" +
-                        "名刺の情報と画像がすべて入っているので、人に共有しないでください",
-                    Modifier.padding(horizontal = 16.dp, vertical = 4.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+
+            "backup" -> {
+                Section("Google ドライブなどへ毎日保存")
+                Note(
+                    "Google ドライブに「名刺」フォルダを作り、その中に「データ」フォルダを作っておくと分かりやすいです。" +
+                        "名刺一覧は「名刺」フォルダに、データは「データ」フォルダに保存してください。保存の画面では左上のメニューから「ドライブ」を選びます（フォルダは保存の画面のメニューからも作れます）",
                 )
-            }
-            ClickRow(
-                "Android の標準バックアップ",
-                "名刺の文字の情報と設定を、Google アカウントへ自動で控えます（画像は大きすぎるため入りません。画像は上の保存で控えます）。" +
-                    "機種変更でデータを移すときは画像も移ります。端末の設定の「Google → バックアップ」でオンにしてください",
-            ) {
-                val tries = listOf(android.content.Intent("android.settings.BACKUP_AND_RESET_SETTINGS"), android.content.Intent(android.provider.Settings.ACTION_PRIVACY_SETTINGS), android.content.Intent(android.provider.Settings.ACTION_SETTINGS))
-                tries.firstOrNull { runCatching { ctx.startActivity(it) }.isSuccess }
+                ClickRow(
+                    if (listPlace == null) "名刺一覧の保存先を選ぶ" else "名刺一覧の保存先を変える",
+                    listPlace?.let { "今の保存先 → $it" }
+                        ?: "検索・所属先ごとの一覧・名刺画像の拡大ができる1つの HTML（名刺一覧.html）。パソコンでも見られます",
+                ) { pickListTarget.launch("名刺一覧.html") }
+                ClickRow(
+                    if (backupPlace == null) "データの保存先を選ぶ" else "データの保存先を変える",
+                    backupPlace?.let { "今の保存先 → $it" }
+                        ?: "復元に使う、名刺のデータと画像をまとめたファイル（meishi-backup.zip）",
+                ) { pickBackupTarget.launch("meishi-backup.zip") }
+                if (backupPlace != null || listPlace != null) {
+                    SwitchRow("毎日自動で保存する", "1日1回、同じファイルに上書きします。電池が少ないときは待ちます", backupDaily) {
+                        backupDaily = it; settings.autoBackupDaily = it; io.github.barista9409.meishi.backup.BackupWorker.schedule(ctx)
+                    }
+                    ClickRow("今すぐ保存", backupResult.ifEmpty { null }) { backupNow() }
+                }
+                if (listPlace != null) {
+                    Note(
+                        "パソコンで見るとき：ドライブの画面では HTML をそのまま開けないので、名刺一覧.html をダウンロードしてブラウザで開きます（パソコン版ドライブを入れていれば、そのフォルダからダブルクリックで開けます）。" +
+                            "名刺の情報と画像がすべて入っているので、人に共有しないでください",
+                    )
+                }
+
+                Section("手動で保存・戻す（機種変更など）")
+                ClickRow("バックアップを保存", "画像つき zip。機種変更のときはこれを新しい端末で復元します") { exportZip.launch("meishi-backup-$today.zip") }
+                ClickRow("バックアップから復元", "このアプリで保存したバックアップ（zip）。足りない名刺と画像を戻します") { restore.launch(arrayOf("application/zip", "application/octet-stream", "*/*")) }
+                ClickRow("CSV で書き出す", "画像は含みません（Excel で開けます）") { exportCsv.launch("meishi-$today.csv") }
+
+                Section("Android の標準バックアップ")
+                ClickRow(
+                    "端末のバックアップの設定を開く",
+                    "名刺の文字の情報と設定を、Google アカウントへ自動で控えます（画像は大きすぎるため入りません。画像は上の保存で控えます）。" +
+                        "機種変更でデータを移すときは画像も移ります。端末の設定の「Google → バックアップ」でオンにしてください",
+                ) {
+                    val tries = listOf(android.content.Intent("android.settings.BACKUP_AND_RESET_SETTINGS"), android.content.Intent(android.provider.Settings.ACTION_PRIVACY_SETTINGS), android.content.Intent(android.provider.Settings.ACTION_SETTINGS))
+                    tries.firstOrNull { runCatching { ctx.startActivity(it) }.isSuccess }
+                }
             }
 
-            Section("書き出し（機種変更・控え）")
-            ClickRow("バックアップを保存", "画像つき zip。機種変更のときはこれを新しい端末で復元します") { exportZip.launch("meishi-backup-$today.zip") }
-            ClickRow("CSV で書き出す", "画像は含みません（Excel で開けます）") { exportCsv.launch("meishi-$today.csv") }
-
-            Section("セキュリティ")
-            val canLock = remember {
-                BiometricManager.from(ctx).canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_WEAK or BiometricManager.Authenticators.DEVICE_CREDENTIAL) ==
-                    BiometricManager.BIOMETRIC_SUCCESS
-            }
-            SwitchRow("アプリを開くときにロックする", if (canLock) "指紋・顔・画面ロックで解除" else "端末に画面ロックを設定すると使えます", appLock, enabled = canLock || appLock) {
-                appLock = it; settings.appLock = it; onSecurityChanged()
-            }
-            SwitchRow("スクリーンショットを禁止する", "履歴（最近使ったアプリ）の画面にも中身を出さない", noScreenshot) {
-                noScreenshot = it; settings.blockScreenshots = it; onSecurityChanged()
+            "import" -> {
+                Section("Wantedly People")
+                ClickRow("Wantedly People から取り込む", "アプリの中で Wantedly にログインし、全員の情報と名刺の画像を取り込みます（何度でも。足りない人だけ足します）", onWantedly)
+                ClickRow("Wantedly People のデータを削除", "このアプリに取り込み済みの人を Wantedly のつながりから消します", onWantedlyDelete)
+                Section("ファイルから")
+                ClickRow("ほかのサービスから取り込む", "Wantedly People などの CSV、vCard（.vcf）、CSV と画像の zip", onImport)
+                ClickRow("バックアップから復元", "このアプリで保存したバックアップ（zip）") { restore.launch(arrayOf("application/zip", "application/octet-stream", "*/*")) }
             }
 
-            Section("このアプリについて")
-            Text(
-                "名刺のデータと画像は、この端末のアプリ専用の場所に保存します。文字の読み取りも端末の中で行います。" +
-                    "外へ出すのは、設定したときの GitHub の同期・自動バックアップ・Android の標準バックアップ（文字の情報だけ）です。",
-                Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodySmall,
-            )
-            ClickRow("このアプリを人に教える", "ダウンロードのリンクと説明を表示・共有します（名刺のデータは送りません）") { onGuide(false) }
-            ClickRow("AI と使う（Claude・ChatGPT）", "使い方の手引き") { onGuide(true) }
-            ClickRow("使っているライブラリ", null) { dialog = LICENSES }
+            "security" -> {
+                SwitchRow("アプリを開くときにロックする", if (canLock) "指紋・顔・画面ロックで解除" else "端末に画面ロックを設定すると使えます", appLock, enabled = canLock || appLock) {
+                    appLock = it; settings.appLock = it; onSecurityChanged()
+                }
+                SwitchRow("スクリーンショットを禁止する", "履歴（最近使ったアプリ）の画面にも中身を出さない", noScreenshot) {
+                    noScreenshot = it; settings.blockScreenshots = it; onSecurityChanged()
+                }
+            }
+
+            "update" -> {
+                Text("今の版：${updater.currentVersionName}", Modifier.padding(16.dp, 16.dp, 16.dp, 0.dp))
+                if (settings.lastUpdateCheck > 0) {
+                    Text("前回の確認：${SimpleDateFormat("yyyy/MM/dd HH:mm", Locale.JAPAN).format(Date(settings.lastUpdateCheck))}",
+                        Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                if (updateStatus.isNotEmpty()) Text(updateStatus, Modifier.padding(horizontal = 16.dp, vertical = 4.dp), color = MaterialTheme.colorScheme.primary)
+                pending?.let { info ->
+                    if (info.notes.isNotBlank()) Text(info.notes, Modifier.padding(horizontal = 16.dp, vertical = 4.dp), style = MaterialTheme.typography.bodySmall)
+                    if (downloading) LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth().padding(16.dp))
+                    else Button(onClick = { install(info) }, Modifier.padding(horizontal = 16.dp)) { Text("${info.versionName} にアップデート") }
+                }
+                OutlinedButton(onClick = ::checkUpdate, Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) { Text("今すぐ確認") }
+                SwitchRow("毎日自動で確認する", "新しい版があれば通知します", autoCheck) {
+                    autoCheck = it; settings.autoUpdateCheck = it; UpdateWorker.schedule(ctx)
+                }
+                SwitchRow("Wi-Fi のときだけ確認する", null, wifiOnly, enabled = autoCheck) {
+                    wifiOnly = it; settings.updateWifiOnly = it; UpdateWorker.schedule(ctx)
+                }
+            }
+
+            "about" -> {
+                Note(
+                    "名刺のデータと画像は、この端末のアプリ専用の場所に保存します。文字の読み取りも端末の中で行います。" +
+                        "外へ出すのは、設定したときの GitHub の同期・自動バックアップ・Android の標準バックアップ（文字の情報だけ）です。",
+                )
+                ClickRow("このアプリを人に教える", "ダウンロードのリンクと説明を表示・共有します（名刺のデータは送りません）") { onGuide(false) }
+                ClickRow("AI と使う（Claude・ChatGPT）", "使い方の手引き") { onGuide(true) }
+                ClickRow("使っているライブラリ", null) { dialog = LICENSES }
+            }
+            }
             Spacer(Modifier.height(48.dp))
         }
     }
@@ -376,6 +437,25 @@ fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit, onImport: () -> Unit, 
 private fun Section(title: String) {
     HorizontalDivider(Modifier.padding(top = 16.dp))
     Text(title, Modifier.padding(16.dp, 12.dp, 16.dp, 4.dp), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+}
+
+/** 一覧（トップ）の行：アイコン・名前・今の状態 */
+@Composable
+private fun NavRow(icon: androidx.compose.ui.graphics.vector.ImageVector, title: String, sub: String, highlight: Boolean = false, onClick: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon(icon, null, Modifier.padding(end = 20.dp), tint = if (highlight) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.bodyLarge, color = if (highlight) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
+            Text(sub, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+/** ページの頭などに置く、小さな説明 */
+@Composable
+private fun Note(text: String) {
+    Text(text, Modifier.padding(horizontal = 16.dp, vertical = 8.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 }
 
 @Composable
