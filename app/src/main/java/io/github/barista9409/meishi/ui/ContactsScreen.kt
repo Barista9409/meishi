@@ -51,6 +51,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Sms
 import androidx.compose.material.icons.filled.PushPin
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.automirrored.filled.Notes
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -181,6 +182,7 @@ fun ContactsScreen(onOpen: (Long) -> Unit, onOpenCard: (String) -> Unit, onSetti
     var labelFilter by rememberSaveable { mutableStateOf<String?>(null) }
     var labelSheet by remember { mutableStateOf(false) }
     var labelEdit by remember { mutableStateOf(false) }
+    var labelRename by remember { mutableStateOf<String?>(null) }
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
     // 長押しで選ぶ（選んでいる間は、押すと選ぶ・はずす）
@@ -303,7 +305,24 @@ fun ContactsScreen(onOpen: (Long) -> Unit, onOpenCard: (String) -> Unit, onSetti
             Pill(labelFilter ?: "ラベル", labelFilter != null, c) { labelSheet = true }
         }
         val allLabels = remember(people) { people.flatMap { it.labels }.groupingBy { it }.eachCount().toSortedMap() }
-        if (labelSheet) LabelSheet(allLabels, labelFilter, c, onDismiss = { labelSheet = false }) { labelFilter = it; labelSheet = false }
+        // 絞り込み中のラベルがなくなったら（消した・名前を変えたなど）絞り込みをやめる
+        LaunchedEffect(allLabels) { if (labelFilter != null && labelFilter !in allLabels) labelFilter = null }
+        if (labelSheet) LabelSheet(allLabels, labelFilter, c, onDismiss = { labelSheet = false }, onEdit = { labelRename = it }) { labelFilter = it; labelSheet = false }
+        labelRename?.let { old ->
+            LabelRenameDialog(old, allLabels[old] ?: 0, onDismiss = { labelRename = null }) { new ->
+                labelRename = null
+                if (!canWrite) { permission.launch(io.github.barista9409.meishi.contacts.ContactsSync.PERMISSIONS); return@LabelRenameDialog }
+                scope.launch {
+                    val ok = withContext(Dispatchers.IO) {
+                        runCatching { io.github.barista9409.meishi.contacts.Labels(ctx).let { l -> if (new == null) l.delete(old) else l.rename(old, new) } }.isSuccess
+                    }
+                    if (labelFilter == old) labelFilter = new
+                    reload()
+                    Toast.makeText(ctx, when { !ok -> "変えられませんでした"; new == null -> "ラベル「$old」を消しました"; else -> "「$old」を「$new」にしました" }, Toast.LENGTH_SHORT).show()
+                    io.github.barista9409.meishi.sync.SyncWorker.requestSoon(ctx)
+                }
+            }
+        }
         if (labelEdit) LabelDialog(allLabels.keys.toList(), people.filter { it.id in selected }, c, onDismiss = { labelEdit = false }) { title, on ->
             val ids = selected
             scope.launch {
@@ -441,7 +460,7 @@ private fun AccountSheet(people: List<Person>, accounts: List<Account>, selected
 /** 絞り込むラベルを選ぶ（下から出る一覧） */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun LabelSheet(labels: Map<String, Int>, selected: String?, c: Ios, onDismiss: () -> Unit, onPick: (String?) -> Unit) {
+private fun LabelSheet(labels: Map<String, Int>, selected: String?, c: Ios, onDismiss: () -> Unit, onEdit: (String) -> Unit, onPick: (String?) -> Unit) {
     ModalBottomSheet(onDismissRequest = onDismiss, containerColor = c.grouped) {
         Text("ラベルで絞り込む", Modifier.fillMaxWidth().padding(bottom = 8.dp), color = c.label, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
         if (labels.isEmpty()) Text("ラベルはまだありません。連絡先を長押しで選んで、下の「ラベル」で付けられます",
@@ -456,11 +475,42 @@ private fun LabelSheet(labels: Map<String, Int>, selected: String?, c: Ios, onDi
                     Box(Modifier.width(32.dp), contentAlignment = Alignment.CenterEnd) {
                         if (selected == key) Icon(Icons.Default.Check, "選んでいる", Modifier.size(20.dp), tint = c.blue)
                     }
+                    // 名前を変える・消す
+                    if (key != null) Icon(Icons.Default.Edit, "「$key」を編集", Modifier.padding(start = 8.dp).size(36.dp).clip(CircleShape)
+                        .clickable { onEdit(key) }.padding(8.dp), tint = c.blue)
+                    else Spacer(Modifier.width(44.dp))
                 }
                 if (i < rows.lastIndex) Box(Modifier.fillMaxWidth().padding(start = 16.dp).height(0.5.dp).background(c.line))
             }
         }
     }
+}
+
+/** ラベルの名前を変える・消す（null を返すと消す）。消すときはもう一度確かめる */
+@Composable
+private fun LabelRenameDialog(old: String, count: Int, onDismiss: () -> Unit, onDone: (String?) -> Unit) {
+    var name by remember { mutableStateOf(old) }
+    var confirmDelete by remember { mutableStateOf(false) }
+    if (confirmDelete) AlertDialog(
+        onDismissRequest = { confirmDelete = false },
+        title = { Text("ラベル「$old」を消しますか？") },
+        text = { Text("${count}人からこのラベルが外れます。連絡先そのものは消えません") },
+        confirmButton = { TextButton(onClick = { onDone(null) }) { Text("消す", color = Color(0xFFFF3B30)) } },
+        dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("やめる") } },
+    ) else AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("ラベルを編集") },
+        text = {
+            Column {
+                OutlinedTextField(name, { name = it }, label = { Text("名前") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                Spacer(Modifier.height(16.dp))
+                Text("このラベルを消す", Modifier.clip(RoundedCornerShape(8.dp)).clickable { confirmDelete = true }.padding(vertical = 8.dp),
+                    color = Color(0xFFFF3B30), fontSize = 16.sp)
+            }
+        },
+        confirmButton = { TextButton(onClick = { onDone(name.trim()) }, enabled = name.isNotBlank() && name.trim() != old) { Text("保存") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("やめる") } },
+    )
 }
 
 /** 選んだ人のラベルを付ける・外す。全員に付いているラベルにはチェック。押すと付け外し、新しい名前も入れられる */

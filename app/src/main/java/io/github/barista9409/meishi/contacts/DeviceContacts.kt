@@ -147,13 +147,7 @@ class DeviceContacts(private val context: Context) {
 
 
     /** 本人が作ったグループ（ID → 名前）。「マイコンタクト」などの決まったグループは除く */
-    private fun userGroups(): Map<Long, String> {
-        val out = mutableMapOf<Long, String>()
-        cr.query(Groups.CONTENT_URI, arrayOf(Groups._ID, Groups.TITLE), "${Groups.SYSTEM_ID} IS NULL AND ${Groups.DELETED} = 0", null, null)?.use { c ->
-            while (c.moveToNext()) c.getString(1)?.takeIf { it.isNotBlank() }?.let { out[c.getLong(0)] = it }
-        }
-        return out
-    }
+    private fun userGroups(): Map<Long, String> = Labels.titles(cr)
 
     /** 今ある連絡先のアカウント（フォルダ名 → アカウント）。連絡先がまだないアカウントも、グループがあれば入る */
     fun accounts(): Map<String, Acc> {
@@ -224,7 +218,7 @@ class DeviceContacts(private val context: Context) {
 
     /** ラベルの ID。なければ作る */
     fun group(acc: Acc, title: String): Long {
-        val sel = StringBuilder("${Groups.TITLE} = ? AND ${Groups.DELETED} = 0 AND ")
+        val sel = StringBuilder("${Groups.TITLE} = ? AND ${Labels.USER_GROUP} AND ")
         val args = mutableListOf(title)
         if (acc.type == null) sel.append("${Groups.ACCOUNT_TYPE} IS NULL") else { sel.append("${Groups.ACCOUNT_TYPE} = ? AND ${Groups.ACCOUNT_NAME} = ?"); args += acc.type; args += acc.name.orEmpty() }
         cr.query(Groups.CONTENT_URI, arrayOf(Groups._ID), sel.toString(), args.toTypedArray(), null)?.use { if (it.moveToFirst()) return it.getLong(0) }
