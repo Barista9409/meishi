@@ -447,7 +447,8 @@ private fun CardRow(card: Card, c: Ios, last: Boolean, onOpen: (Long) -> Unit, o
                 val sub = affiliation(card)
                 if (sub.isNotBlank()) Text(sub, color = c.sub, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            if (card.favorite) Icon(Icons.Default.PushPin, "ピン", Modifier.padding(start = 4.dp).size(14.dp), tint = c.sub)
+            // ピンの場所はいつも空けておく（ラベルの列がずれないように）
+            Box(Modifier.padding(start = 4.dp).width(14.dp)) { if (card.favorite) Icon(Icons.Default.PushPin, "ピン", Modifier.size(14.dp), tint = c.sub) }
             onContacts?.let { toggle ->
                 IconButton(onClick = { toggle(card) }) {
                     if (card.inContacts) Icon(Icons.Default.Contacts, "連絡先からはずす", Modifier.size(20.dp), tint = c.blue)

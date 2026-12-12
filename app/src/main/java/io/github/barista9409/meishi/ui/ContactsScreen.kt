@@ -189,6 +189,10 @@ fun ContactsScreen(onOpen: (Long) -> Unit, onOpenCard: (String) -> Unit, onSetti
     var query by rememberSaveable { mutableStateOf("") }
     var accountKey by rememberSaveable { mutableStateOf<String?>(null) }
     var starredOnly by rememberSaveable { mutableStateOf(false) }
+    // 並び方：名前順（五十音の見出し）か、ラベル順（ラベルの見出し、その中は名前順）。覚えておく
+    val sortPrefs = remember { ctx.getSharedPreferences("contacts_list", android.content.Context.MODE_PRIVATE) }
+    var byLabel by remember { mutableStateOf(sortPrefs.getBoolean("by_label", false)) }
+    LaunchedEffect(byLabel) { sortPrefs.edit().putBoolean("by_label", byLabel).apply() }
     var labelFilter by rememberSaveable { mutableStateOf<String?>(null) }
     var labelApply by remember { mutableStateOf(false) }      // 選んだ人のラベル（下から出る一覧）
     var labelRename by remember { mutableStateOf<String?>(null) }
@@ -330,20 +334,20 @@ fun ContactsScreen(onOpen: (Long) -> Unit, onOpenCard: (String) -> Unit, onSetti
         // 絞り込み中のラベルがなくなったら（消した・名前を変えたなど）絞り込みをやめる
         LaunchedEffect(allLabels) { if (labelFilter != null && labelFilter !in allLabels && members == null) labelFilter = null }
         var labelPick by remember { mutableStateOf(false) }
+        var sortPick by remember { mutableStateOf(false) }
         if (members == null) Row(
             Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically,
         ) {
-            // アカウント（押すと下から縦の一覧）
+            // 並び（名前順／ラベル順）
             Row(
-                Modifier.weight(1f, fill = false).clip(RoundedCornerShape(50)).background(if (current != null) c.blue else c.fill)
-                    .clickable { chooser = true }.padding(start = 12.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
+                Modifier.clip(RoundedCornerShape(50)).background(if (byLabel) c.blue else c.fill)
+                    .clickable { sortPick = true }.padding(start = 12.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                val fg = if (current != null) Color.White else c.label
-                current?.let { Box(Modifier.size(8.dp).clip(CircleShape).background(Color.White)); Spacer(Modifier.width(6.dp)) }
-                Text(current?.label ?: "すべて", color = fg, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-                Icon(Icons.Default.ArrowDropDown, "アカウントを選ぶ", Modifier.size(20.dp), tint = fg)
+                val fg = if (byLabel) Color.White else c.label
+                Text(if (byLabel) "ラベル順" else "名前順", color = fg, fontSize = 15.sp, maxLines = 1)
+                Icon(Icons.Default.ArrowDropDown, "並び方を選ぶ", Modifier.size(20.dp), tint = fg)
             }
             // ラベル（押すと下から縦の一覧。選んでいるラベルはその色に）
             val lc = labelFilter?.let { labelColor(it) }
@@ -361,7 +365,20 @@ fun ContactsScreen(onOpen: (Long) -> Unit, onOpenCard: (String) -> Unit, onSetti
                 Modifier.size(36.dp).clip(CircleShape).background(if (starredOnly) c.blue else c.fill).clickable { starredOnly = !starredOnly },
                 contentAlignment = Alignment.Center,
             ) { Icon(Icons.Default.PushPin, if (starredOnly) "ピンの人だけ（押すと戻す）" else "ピンの人だけ", Modifier.size(20.dp), tint = if (starredOnly) Color.White else c.label) }
+            Spacer(Modifier.weight(1f))
+            // アカウント（右端。押すと下から縦の一覧）
+            Row(
+                Modifier.weight(1f, fill = false).clip(RoundedCornerShape(50)).background(if (current != null) c.blue else c.fill)
+                    .clickable { chooser = true }.padding(start = 12.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                val fg = if (current != null) Color.White else c.label
+                current?.let { Box(Modifier.size(8.dp).clip(CircleShape).background(Color.White)); Spacer(Modifier.width(6.dp)) }
+                Text(current?.label ?: "すべて", color = fg, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                Icon(Icons.Default.ArrowDropDown, "アカウントを選ぶ", Modifier.size(20.dp), tint = fg)
+            }
         }
+        if (sortPick) SortPickSheet(byLabel, c, onDismiss = { sortPick = false }) { byLabel = it; sortPick = false }
         if (labelPick) LabelPickSheet(allLabels, labelFilter, c, total = people.size, onDismiss = { labelPick = false },
             onEdit = { labelPick = false; labelRename = it }, onNew = { labelPick = false; labelNew = true }) { labelFilter = it; labelPick = false }
         // ラベルで絞り込んでいるときは、その人たちを選び直す・名前を変える
@@ -407,9 +424,15 @@ fun ContactsScreen(onOpen: (Long) -> Unit, onOpenCard: (String) -> Unit, onSetti
         }
         LaunchedEffect(shown) { visibleIds = shown.map { it.id }.toSet(); if (members == null) selected = selected.intersect(visibleIds) }
         // ピンした人は、いちばん上の「ピン」にも出す（絞り込み・検索をしていないとき）
-        val groups = remember(shown, starredOnly, query) {
+        // ラベル順：ラベルの並び（本人が決めた順）ごとに見出しを付け、その中は名前順。2つ以上ラベルがある人は、いちばん前のラベルに出す
+        val anyCard = remember(shown) { shown.any { it.cardUid != null } }
+        val groups = remember(shown, starredOnly, query, byLabel, LabelStyle.order.toList()) {
             val pinned = if (starredOnly || query.isNotBlank()) emptyList() else shown.filter { it.starred }
-            (if (pinned.isEmpty()) emptyList() else listOf(PINNED to pinned)) + shown.groupBy { Normalizer.indexLabel(it.sortKey) }.toList()
+            (if (pinned.isEmpty()) emptyList() else listOf(PINNED to pinned)) +
+                if (byLabel) {
+                    val first = shown.groupBy { LabelStyle.sort(it.labels).firstOrNull() ?: NO_LABEL }
+                    (LabelStyle.sort(first.keys - NO_LABEL) + listOfNotNull(NO_LABEL.takeIf { it in first })).map { it to first.getValue(it) }
+                } else shown.groupBy { Normalizer.indexLabel(it.sortKey) }.toList()
         }
         // 見出しの位置（右の索引で飛ぶ先）
         val headerIndex = remember(groups) {
@@ -461,11 +484,11 @@ fun ContactsScreen(onOpen: (Long) -> Unit, onOpenCard: (String) -> Unit, onSetti
                     }
                     itemsIndexed(list, key = { _, p -> if (header == PINNED) "pin_${p.id}" else p.id }) { i, p ->
                         PersonRow(
-                            p, accounts, c, last = i == list.lastIndex, indexShown = groups.size > 3 && !selecting,
+                            p, accounts, c, last = i == list.lastIndex, indexShown = groups.size > 3 && !selecting && !byLabel,
                             selecting = selecting, checked = p.id in selected,
                             onClick = { if (selecting) selected = if (p.id in selected) selected - p.id else selected + p.id else onOpen(p.id) },
                             onLongClick = { if (members == null) selected = selected + p.id },
-                            onCard = p.cardUid?.let { u -> { onOpenCard(u) } },
+                            onCard = p.cardUid?.let { u -> { onOpenCard(u) } }, hasCards = anyCard,
                         )
                     }
                 }
@@ -474,7 +497,7 @@ fun ContactsScreen(onOpen: (Long) -> Unit, onOpenCard: (String) -> Unit, onSetti
                 }
             }
             // 右の索引（押すとその見出しへ）
-            if (groups.size > 3 && !selecting) Column(
+            if (groups.size > 3 && !selecting && !byLabel) Column(
                 Modifier.align(Alignment.CenterEnd).width(INDEX_WIDTH).padding(bottom = 96.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
@@ -523,6 +546,28 @@ fun ContactsScreen(onOpen: (Long) -> Unit, onOpenCard: (String) -> Unit, onSetti
 
 private val INDEX_WIDTH = 24.dp
 private const val PINNED = "ピン"
+private const val NO_LABEL = "ラベルなし"
+
+/** 並び方を選ぶ（名前順・ラベル順） */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SortPickSheet(byLabel: Boolean, c: Ios, onDismiss: () -> Unit, onPick: (Boolean) -> Unit) {
+    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = c.grouped) {
+        Text("並び方", Modifier.fillMaxWidth().padding(bottom = 8.dp), color = c.label, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
+        Column(Modifier.padding(horizontal = 16.dp).padding(bottom = 32.dp).fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(c.card)) {
+            listOf(false to ("名前順" to "五十音の見出しで並べる"), true to ("ラベル順" to "ラベルの並び順に見出しを付け、その中は名前順。ラベルが2つ以上ある人は前のラベルに")).forEachIndexed { i, (v, t) ->
+                Row(Modifier.fillMaxWidth().clickable { onPick(v) }.padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(t.first, color = c.label, fontSize = 17.sp)
+                        Text(t.second, color = c.sub, fontSize = 13.sp)
+                    }
+                    if (v == byLabel) Icon(Icons.Default.Check, "選んでいる", Modifier.size(20.dp), tint = c.blue)
+                }
+                if (i == 0) Box(Modifier.fillMaxWidth().padding(start = 16.dp).height(0.5.dp).background(c.line))
+            }
+        }
+    }
+}
 
 /** 連絡先のピン（Android の「スター付き」）をまとめて付ける・外す。変えた人数を返す */
 private fun pin(ctx: android.content.Context, ids: Collection<Long>, on: Boolean): Int {
@@ -833,7 +878,7 @@ private fun Avatar(p: Person, c: Ios, size: Int) {
 @Composable
 private fun PersonRow(
     p: Person, accounts: List<Account>, c: Ios, last: Boolean, indexShown: Boolean,
-    selecting: Boolean, checked: Boolean, onClick: () -> Unit, onLongClick: () -> Unit, onCard: (() -> Unit)?,
+    selecting: Boolean, checked: Boolean, onClick: () -> Unit, onLongClick: () -> Unit, onCard: (() -> Unit)?, hasCards: Boolean = false,
 ) {
     Column(Modifier.fillMaxWidth().background(if (checked) c.fill else Color.Transparent).combinedClickable(onClick = onClick, onLongClick = onLongClick)) {
         // 右の索引と重ならないよう、索引の幅だけ空ける
@@ -860,10 +905,13 @@ private fun PersonRow(
                 // 表のように、名前の列とラベルの列に分ける。長い名前・たくさんのラベルは折り返す
                 if (p.labels.isNotEmpty()) LabelCell(p.labels.toList(), Modifier.weight(1f - NAME_SHARE))
             }
-            if (p.starred) Icon(Icons.Default.PushPin, "ピン", Modifier.size(14.dp), tint = c.sub)
-            if (accounts.size > 1) p.accounts.forEach { a -> Box(Modifier.padding(start = 4.dp).size(6.dp).clip(CircleShape).background(colorOf(a, accounts))) }
-            if (onCard != null && !selecting) Text("名刺", Modifier.padding(start = 8.dp).clip(RoundedCornerShape(6.dp)).clickable(onClick = onCard).padding(horizontal = 4.dp, vertical = 2.dp),
-                color = c.blue, fontSize = 15.sp)
+            // 右端（ピン・アカウントの点・名刺）はいつも同じ幅にする（ラベルの列がずれないように）
+            Row(Modifier.width(if (hasCards) 64.dp else 28.dp), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
+                if (p.starred) Icon(Icons.Default.PushPin, "ピン", Modifier.size(14.dp), tint = c.sub)
+                if (accounts.size > 1) p.accounts.take(2).forEach { a -> Box(Modifier.padding(start = 3.dp).size(6.dp).clip(CircleShape).background(colorOf(a, accounts))) }
+                if (onCard != null && !selecting) Text("名刺", Modifier.padding(start = 4.dp).clip(RoundedCornerShape(6.dp)).clickable(onClick = onCard).padding(horizontal = 4.dp, vertical = 2.dp),
+                    color = c.blue, fontSize = 15.sp)
+            }
         }
         if (!last) Box(Modifier.fillMaxWidth().padding(start = 16.dp).height(0.5.dp).background(c.line))
     }
