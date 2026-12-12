@@ -176,6 +176,8 @@ fun ContactsScreen(onOpen: (Long) -> Unit, onOpenCard: (String) -> Unit, onSetti
         reload()
         if (canWrite) io.github.barista9409.meishi.sync.SyncWorker.runNow(ctx)
     }
+    // 空になったラベルの片付け（消してよいときだけ消す。ラベルの一覧に出るのは人がいるものだけ）
+    LaunchedEffect(Unit) { withContext(Dispatchers.IO) { runCatching { if (canWrite) io.github.barista9409.meishi.contacts.Labels(ctx).sweep() } } }
     var visibleIds by remember { mutableStateOf(setOf<Long>()) }
     val syncWanted = remember { io.github.barista9409.meishi.sync.SyncSettings(ctx).let { it.configured && it.syncContacts } }
     var query by rememberSaveable { mutableStateOf("") }
@@ -354,7 +356,7 @@ fun ContactsScreen(onOpen: (Long) -> Unit, onOpenCard: (String) -> Unit, onSetti
                 contentAlignment = Alignment.Center,
             ) { Icon(Icons.Default.PushPin, if (starredOnly) "ピンの人だけ（押すと戻す）" else "ピンの人だけ", Modifier.size(20.dp), tint = if (starredOnly) Color.White else c.label) }
         }
-        if (labelPick) LabelPickSheet(allLabels, labelFilter, c, onDismiss = { labelPick = false },
+        if (labelPick) LabelPickSheet(allLabels, labelFilter, c, total = people.size, onDismiss = { labelPick = false },
             onEdit = { labelPick = false; labelRename = it }, onNew = { labelPick = false; labelNew = true }) { labelFilter = it; labelPick = false }
         // ラベルで絞り込んでいるときは、その人たちを選び直す・名前を変える
         val lf = labelFilter
@@ -568,7 +570,7 @@ internal fun LabelTag(name: String, big: Boolean = false) {
 /** 絞り込むラベルを選ぶ（下から出る縦の一覧）。鉛筆で名前を変える・消す、いちばん下で新しく作る */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun LabelPickSheet(labels: Map<String, Int>, selected: String?, c: Ios, onDismiss: () -> Unit, onEdit: (String) -> Unit, onNew: () -> Unit, noun: String = "ラベル", onPick: (String?) -> Unit) {
+internal fun LabelPickSheet(labels: Map<String, Int>, selected: String?, c: Ios, onDismiss: () -> Unit, onEdit: (String) -> Unit, onNew: () -> Unit, noun: String = "ラベル", total: Int? = null, onPick: (String?) -> Unit) {
     ModalBottomSheet(onDismissRequest = onDismiss, containerColor = c.grouped) {
         Text(noun, Modifier.fillMaxWidth().padding(bottom = 8.dp), color = c.label, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
         Column(Modifier.padding(horizontal = 16.dp).padding(bottom = 32.dp).fillMaxWidth().verticalScroll(rememberScrollState())) {
@@ -580,7 +582,7 @@ internal fun LabelPickSheet(labels: Map<String, Int>, selected: String?, c: Ios,
                         Box(Modifier.size(12.dp).clip(CircleShape).background(key?.let { labelColor(it) } ?: c.sub))
                         Spacer(Modifier.width(12.dp))
                         Text(key ?: "すべて", Modifier.weight(1f), color = c.label, fontSize = 17.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        if (key != null) Text("${labels[key]}", color = c.sub, fontSize = 15.sp)
+                        (if (key != null) labels[key] else total)?.let { Text("$it", color = c.sub, fontSize = 15.sp) }
                         Box(Modifier.width(28.dp), contentAlignment = Alignment.CenterEnd) {
                             if (selected == key) Icon(Icons.Default.Check, "選んでいる", Modifier.size(20.dp), tint = c.blue)
                         }

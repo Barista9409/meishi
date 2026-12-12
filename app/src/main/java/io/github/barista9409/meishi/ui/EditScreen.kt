@@ -141,7 +141,7 @@ fun EditScreen(vm: MainViewModel, id: Long, onDone: () -> Unit, onOpen: (Long) -
                 OutlinedButton(
                     onClick = { rereading = true; scope.launch { card = vm.reparse(c); rereading = false } },
                     enabled = !rereading, modifier = Modifier.fillMaxWidth(),
-                ) { Text(if (rereading) "読み取り中…" else "画像から読み取り直す（メモ・タグ・交換日はそのまま）") }
+                ) { Text(if (rereading) "読み取り中…" else "画像から読み取り直す（メモ・ラベル・交換日はそのまま）") }
                 if (ocrLines == null) {
                     OutlinedButton(onClick = { scope.launch { ocrLines = vm.ocrLines(c) } }, modifier = Modifier.fillMaxWidth()) {
                         Text("読み取った文字から選んで入れる")
@@ -177,7 +177,7 @@ fun EditScreen(vm: MainViewModel, id: Long, onDone: () -> Unit, onOpen: (Long) -
                         modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
                         trailingIcon = { TextButton(onClick = { datePicker = true }) { Text("変更") } },
                     )
-                    Text("タグ", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 8.dp))
+                    Text("ラベル", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 8.dp))
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         c.tagList.forEach { t ->
                             InputChip(true, onClick = { card = c.copy(tags = Card.joinTags(c.tagList - t)) }, label = { Text(t) },
@@ -188,7 +188,7 @@ fun EditScreen(vm: MainViewModel, id: Long, onDone: () -> Unit, onOpen: (Long) -
                         }
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        OutlinedTextField(tagInput, { tagInput = it }, Modifier.weight(1f), label = { Text("新しいタグ") }, singleLine = true)
+                        OutlinedTextField(tagInput, { tagInput = it }, Modifier.weight(1f), label = { Text("新しいラベル") }, singleLine = true)
                         TextButton(onClick = {
                             card = c.copy(tags = Card.joinTags(c.tagList + Card.splitTags(tagInput))); tagInput = ""
                         }, enabled = tagInput.isNotBlank()) { Text("追加") }

@@ -7,7 +7,7 @@ enum class Field(val label: String) {
     COMPANY("所属先"), COMPANY_KANA("所属先（よみ）"), DEPARTMENT("部署"), TITLE("役職"),
     POSTAL("郵便番号"), ADDRESS("住所"), ADDRESS_PART("住所（つなげる）"),
     PHONE("電話"), MOBILE("携帯"), FAX("FAX"), EMAIL("メール"), URL("URL"),
-    MEMO("メモ"), TAGS("タグ"), MET_AT("名刺交換日"), CREATED_AT("登録日"),
+    MEMO("メモ"), TAGS("ラベル"), MET_AT("名刺交換日"), CREATED_AT("登録日"),
     FRONT_IMAGE("名刺画像（表）"), BACK_IMAGE("名刺画像（裏）"),
     OTHER("その他に入れる"), SKIP("取り込まない"),
 }
@@ -36,7 +36,7 @@ object ColumnMapper {
         Field.EMAIL to listOf("メールアドレス", "eメール", "メール", "email", "e-mail", "mail", "mailaddress"),
         Field.URL to listOf("url", "ウェブサイト", "webサイト", "ホームページ", "website", "web", "homepage", "hp"),
         Field.MEMO to listOf("メモ", "備考", "ノート", "コメント", "memo", "note", "notes", "comment"),
-        Field.TAGS to listOf("タグ", "グループ", "tags", "tag", "group", "label", "labels"),
+        Field.TAGS to listOf("ラベル", "タグ", "グループ", "tags", "tag", "group", "label", "labels"),
         Field.MET_AT to listOf("名刺交換日", "交換日", "名刺交換日時", "出会った日", "会った日", "交換日時", "metat", "exchangedate", "metdate"),
         Field.CREATED_AT to listOf("登録日", "登録日時", "作成日", "作成日時", "取り込み日", "createdat", "created", "registereddate"),
     )

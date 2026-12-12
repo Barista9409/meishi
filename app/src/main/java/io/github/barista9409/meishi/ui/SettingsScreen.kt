@@ -407,7 +407,7 @@ fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit, onImport: () -> Unit, 
 
             "contacts" -> {
                 Note(
-                    "名刺の一覧の右端か名刺の詳細でオンにした人だけ、Google の連絡先に入れます（最初は全部オフ。名前・所属先・連絡先だけで、メモ・タグ・画像は入れません）。" +
+                    "名刺の一覧の右端か名刺の詳細でオンにした人だけ、Google の連絡先に入れます（最初は全部オフ。名前・所属先・連絡先だけで、メモ・ラベル・画像は入れません）。" +
                         "名刺を直すと連絡先も直ります。直すときは名刺のほうを直してください" +
                         (if (contactsAccount.isNotEmpty()) "。今 $contactsCount 人。入れる先は名刺の詳細で名刺ごとにも変えられます" else ""),
                 )

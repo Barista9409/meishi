@@ -35,6 +35,8 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
             private set
 
         suspend fun run(context: Context): Boolean {
+            // 空になったラベルを、人が消えないよう確かめてから片付ける
+            runCatching { io.github.barista9409.meishi.contacts.Labels(context).sweep() }
             val s = SyncSettings(context)
             if (!s.configured) return true
             val gh = GitHub(s.repo, s.token)
