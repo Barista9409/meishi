@@ -78,6 +78,8 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
                     )
                     if (cp.isNotEmpty()) append("。GitHub から連絡先を${cp.joinToString("・")}（「最近の変更」から戻せます）")
                     if (c.pushed > 0) append("。連絡先を ${c.pushed} 件送りました")
+                    if (s.syncContacts && !io.github.barista9409.meishi.contacts.ContactsSync.hasPermission(context))
+                        append("。連絡先は許可がないため同期していません（連絡先タブか、この画面の「連絡先の許可をもらう」から許可してください）")
                     if (c.pending > 0) append("。GitHub で消された連絡先 ${c.pending} 件は、消してよいか確かめ待ちです")
                     if (c.skipped > 0) append("。入れられなかった連絡先 ${c.skipped} 件（知らないフォルダなど）")
                     if (total.more) append("。続きはこのあと自動で行います")

@@ -162,7 +162,15 @@ private fun rememberContacts(): Pair<List<Person>?, () -> Unit> {
 fun ContactsScreen(onOpen: (Long) -> Unit, onOpenCard: (String) -> Unit, onSettings: () -> Unit) {
     val c = ios()
     val (people, reload) = rememberContacts()
-    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { reload() }
+    val ctx = LocalContext.current
+    // 読むだけでなく書く許可も一緒に聞く（GitHub との同期で、AI が直した連絡先を端末に入れるため）
+    var canWrite by remember { mutableStateOf(io.github.barista9409.meishi.contacts.ContactsSync.hasPermission(ctx)) }
+    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        canWrite = io.github.barista9409.meishi.contacts.ContactsSync.hasPermission(ctx)
+        reload()
+        if (canWrite) io.github.barista9409.meishi.sync.SyncWorker.runNow(ctx)
+    }
+    val syncWanted = remember { io.github.barista9409.meishi.sync.SyncSettings(ctx).let { it.configured && it.syncContacts } }
     var query by rememberSaveable { mutableStateOf("") }
     var accountKey by rememberSaveable { mutableStateOf<String?>(null) }
     var starredOnly by rememberSaveable { mutableStateOf(false) }
@@ -183,10 +191,21 @@ fun ContactsScreen(onOpen: (Long) -> Unit, onOpenCard: (String) -> Unit, onSetti
                 Text("見るために、連絡先の許可が要ります。", color = c.sub, fontSize = 15.sp)
                 Spacer(Modifier.height(16.dp))
                 Text("連絡先の許可をもらう", Modifier.clip(RoundedCornerShape(12.dp)).background(c.blue)
-                    .clickable { permission.launch(android.Manifest.permission.READ_CONTACTS) }.padding(horizontal = 20.dp, vertical = 12.dp),
+                    .clickable { permission.launch(io.github.barista9409.meishi.contacts.ContactsSync.PERMISSIONS) }.padding(horizontal = 20.dp, vertical = 12.dp),
                     color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
             }
             return@Column
+        }
+        if (syncWanted && !canWrite) {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp).clip(RoundedCornerShape(12.dp)).background(c.fill)
+                    .clickable { permission.launch(io.github.barista9409.meishi.contacts.ContactsSync.PERMISSIONS) }.padding(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("連絡先を GitHub と同期するには、連絡先の変更の許可が要ります", Modifier.weight(1f), color = c.label, fontSize = 15.sp)
+                Spacer(Modifier.width(8.dp))
+                Text("許可する", color = c.blue, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+            }
         }
         val accounts = remember(people) {
             people.flatMap { it.accounts }.distinct().sortedWith(compareBy<Account> { it.isDevice }.thenBy { it.label })
