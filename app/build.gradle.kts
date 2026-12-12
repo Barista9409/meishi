@@ -24,6 +24,9 @@ android {
     namespace = "io.github.barista9409.meishi"
     compileSdk = 35
 
+    // AI 向けの仕様書（docs/ai/spec.md）をアプリに同梱し、同期先へ配る
+    sourceSets.getByName("main").assets.srcDir(rootProject.file("docs/ai"))
+
     defaultConfig {
         applicationId = "io.github.barista9409.meishi"
         minSdk = 26

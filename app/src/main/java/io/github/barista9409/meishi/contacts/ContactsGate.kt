@@ -27,7 +27,7 @@ fun rememberContactsGate(onError: (String) -> Unit): (then: () -> Unit) -> Unit 
     var pending by remember { mutableStateOf<(() -> Unit)?>(null) }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { res ->
         if (res.values.all { it }) pending?.invoke()
-        else onError("連絡先の許可がないため入れられません。端末の設定の「アプリ → 名刺管理 → 権限」で「連絡先」を許可してください")
+        else onError("連絡先の許可がないため入れられません。端末の設定の「アプリ → 名刺と連絡先 → 権限」で「連絡先」を許可してください")
         pending = null
     }
     fun next() {

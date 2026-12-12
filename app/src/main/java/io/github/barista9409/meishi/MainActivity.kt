@@ -19,6 +19,11 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.material.icons.filled.Contacts
+import androidx.compose.material.icons.filled.Badge
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
@@ -82,13 +87,53 @@ class MainActivity : FragmentActivity() {
         LaunchedEffect(openUpdate) { if (openUpdate) { nav.navigate("settings"); openUpdate = false } }
         NavHost(nav, startDestination = "list") {
             composable("list") {
-                ListScreen(
-                    vm, pendingUpdate,
-                    onOpen = { nav.navigate("card/$it") },
-                    onEdit = { nav.navigate("edit/$it") },
-                    onSettings = { nav.navigate("settings") },
-                    onUpdate = { nav.navigate("settings") },
-                )
+                // 下のタブ：名刺と連絡先
+                var homeTab by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableIntStateOf(0) }
+                androidx.compose.material3.Scaffold(
+                    contentWindowInsets = androidx.compose.foundation.layout.WindowInsets(0),
+                    bottomBar = {
+                        androidx.compose.material3.NavigationBar {
+                            NavigationBarItem(homeTab == 0, onClick = { homeTab = 0 },
+                                icon = { Icon(Icons.Default.Badge, null) }, label = { Text("名刺") })
+                            NavigationBarItem(homeTab == 1, onClick = { homeTab = 1 },
+                                icon = { Icon(Icons.Default.Contacts, null) }, label = { Text("連絡先") })
+                        }
+                    },
+                ) { pad ->
+                    androidx.compose.foundation.layout.Box(Modifier.padding(pad).consumeWindowInsets(pad)) {
+                        if (homeTab == 0) ListScreen(
+                            vm, pendingUpdate,
+                            onOpen = { nav.navigate("card/$it") },
+                            onEdit = { nav.navigate("edit/$it") },
+                            onSettings = { nav.navigate("settings") },
+                            onUpdate = { nav.navigate("settings") },
+                        ) else io.github.barista9409.meishi.ui.ContactsScreen(
+                            onOpen = { nav.navigate("contact/$it") },
+                            onOpenCard = { nav.navigate("card-uid/$it") },
+                            onSettings = { nav.navigate("settings") },
+                        )
+                    }
+                }
+            }
+            composable("contact/{id}", listOf(navArgument("id") { type = NavType.LongType })) { e ->
+                io.github.barista9409.meishi.ui.ContactDetailScreen(e.arguments!!.getLong("id"), onBack = { nav.popBackStack() }, onOpenCard = { nav.navigate("card-uid/$it") })
+            }
+            composable("card-uid/{uid}") { e ->
+                // 連絡先から名刺へ（uid で探す）
+                val uid = e.arguments!!.getString("uid").orEmpty()
+                val id by androidx.compose.runtime.produceState<Long?>(null, uid) { value = vm.repo.getByUid(uid)?.id ?: -1L }
+                when (val i = id) {
+                    null -> {}
+                    -1L -> Text("この名刺は見つかりませんでした", Modifier.padding(32.dp))
+                    else -> DetailScreen(
+                        vm, i,
+                        onBack = { nav.popBackStack() },
+                        onEdit = { nav.navigate("edit/$it") },
+                        onTag = { vm.filter.value = Filter(tag = it); nav.popBackStack("list", false) },
+                        onCompany = { vm.filter.value = Filter(company = it); nav.popBackStack("list", false) },
+                        onContact = { nav.navigate("contact/$it") },
+                    )
+                }
             }
             composable("card/{id}", listOf(navArgument("id") { type = NavType.LongType })) { e ->
                 DetailScreen(
@@ -97,6 +142,7 @@ class MainActivity : FragmentActivity() {
                     onEdit = { nav.navigate("edit/$it") },
                     onTag = { vm.filter.value = Filter(tag = it); nav.popBackStack("list", false) },
                     onCompany = { vm.filter.value = Filter(company = it); nav.popBackStack("list", false) },
+                    onContact = { nav.navigate("contact/$it") },
                 )
             }
             composable("edit/{id}", listOf(navArgument("id") { type = NavType.LongType })) { e ->
@@ -136,7 +182,7 @@ class MainActivity : FragmentActivity() {
             override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) { locked = false }
         })
         val info = BiometricPrompt.PromptInfo.Builder()
-            .setTitle("名刺管理のロック解除")
+            .setTitle("名刺と連絡先のロック解除")
             .setAllowedAuthenticators(Authenticators.BIOMETRIC_WEAK or Authenticators.DEVICE_CREDENTIAL)
             .build()
         runCatching { prompt.authenticate(info) }.onFailure { locked = false }

@@ -48,6 +48,28 @@ class SyncEngine(private val context: Context) {
     /** リポジトリを変えたときは、前の記録を捨てる（別のリポジトリの状態で端末の名刺を消さないため） */
     fun reset() { stateFile.delete() }
 
+    /** 仕様書などで直すべきもの。GitHub の中身が前回確かめたときのままなら読みに行かない */
+    private fun specChanges(gh: GitHub, tree: Map<String, String>): List<GitHub.Change> {
+        val seen = context.getSharedPreferences("spec_seen", Context.MODE_PRIVATE)
+        val spec = Spec.spec(context)
+        val out = mutableListOf<GitHub.Change>()
+        fun want(path: String, text: String) {
+            if (GitHub.blobSha(text.toByteArray()) != tree[path]) out += GitHub.Change(path, content = text)
+        }
+        want(Spec.SPEC_FILE, spec)
+        want(Spec.META_FILE, Spec.meta(spec))
+        val key = Spec.version(spec).toString() + "/" + io.github.barista9409.meishi.BuildConfig.VERSION_NAME
+        for (name in Spec.ENTRY_FILES) {
+            val sha = tree[name]
+            if (sha != null && seen.getString(name, null) == "$key/$sha") continue
+            val old = sha?.let { gh.blob(it).toString(Charsets.UTF_8) }
+            val new = Spec.entry(spec, old)
+            if (new != old) out += GitHub.Change(name, content = new)
+            else seen.edit().putString(name, "$key/$sha").apply()
+        }
+        return out
+    }
+
     /** 1回分。通信や時間の都合で残ったものがあれば more = true。progress には進み具合の文を渡す */
     suspend fun syncOnce(gh: GitHub, progress: (String) -> Unit = {}): Round = lock.withLock {
         val r = Round()
@@ -165,8 +187,8 @@ class SyncEngine(private val context: Context) {
                 .forEach { changes += GitHub.Change(it, delete = true) }
         }
 
-        // AI 向けの決まり（CLAUDE.md・AGENTS.md）がなければ置く。あれば上書きしない
-        for (name in RULE_FILES) if (name !in tree) changes += GitHub.Change(name, content = io.github.barista9409.meishi.Guide.REPO_RULES)
+        // AI 向けの仕様書と入口（仕様.md・meishi.json は上書き。CLAUDE.md・AGENTS.md はアプリが書く部分だけ）
+        changes += specChanges(gh, tree)
 
         if (changes.isNotEmpty()) {
             progress("送っています（名刺 ${r.pushed}）")
@@ -189,7 +211,6 @@ class SyncEngine(private val context: Context) {
         /** 1回で受け取る名刺の数と、同時に取りに行く数 */
         private const val CARDS_PER_ROUND = 400
         private const val PARALLEL = 8
-        private val RULE_FILES = listOf("CLAUDE.md", "AGENTS.md")
         private val lock = Mutex()
 
         /** リポジトリに置く形。人が読み書きしやすいよう字下げする（検索用の項目は入れない） */

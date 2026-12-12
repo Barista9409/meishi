@@ -78,6 +78,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.material3.Switch
 import androidx.compose.material.icons.filled.Contacts
+import androidx.compose.material.icons.filled.Sms
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -92,7 +93,7 @@ import java.io.File
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
-fun DetailScreen(vm: MainViewModel, id: Long, onBack: () -> Unit, onEdit: (Long) -> Unit, onTag: (String) -> Unit, onCompany: (String) -> Unit) {
+fun DetailScreen(vm: MainViewModel, id: Long, onBack: () -> Unit, onEdit: (Long) -> Unit, onTag: (String) -> Unit, onCompany: (String) -> Unit, onContact: (Long) -> Unit = {}) {
     val card by remember(id) { vm.repo.observe(id) }.collectAsState(initial = null)
     val c = card ?: return
     val ctx = LocalContext.current
@@ -197,6 +198,7 @@ fun DetailScreen(vm: MainViewModel, id: Long, onBack: () -> Unit, onEdit: (Long)
                     Column(Modifier.fillMaxWidth().padding(16.dp).clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh).padding(vertical = 8.dp)) {
                         InfoRow(Icons.Default.Phone, "電話", c.phone) { open(ctx, Intent(Intent.ACTION_DIAL, Uri.parse("tel:" + tel(it)))) }
                         InfoRow(Icons.Default.PhoneAndroid, "携帯", c.mobile) { open(ctx, Intent(Intent.ACTION_DIAL, Uri.parse("tel:" + tel(it)))) }
+                        InfoRow(Icons.Default.Sms, "SMS を送る", c.mobile) { open(ctx, Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:" + tel(it)))) }
                         InfoRow(Icons.Default.Fax, "FAX", c.fax, null)
                         InfoRow(Icons.Default.Email, "メール", c.email) { open(ctx, Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:$it"))) }
                         InfoRow(Icons.Default.Language, "URL", c.url) {
@@ -218,6 +220,17 @@ fun DetailScreen(vm: MainViewModel, id: Long, onBack: () -> Unit, onEdit: (Long)
                 InfoRow(Icons.Default.Person, "部署・役職", listOf(c.department, c.title).filter { it.isNotBlank() }.joinToString("\n"), null)
                 InfoRow(Icons.AutoMirrored.Filled.Notes, "メモ", c.memo.ifBlank { "（なし。右上の鉛筆から書けます）" }, null)
                 InfoRow(Icons.Default.Badge, "その他", c.other, null)
+                // 連絡先に入れてあれば、その連絡先へ
+                val contactId by androidx.compose.runtime.produceState<Long?>(null, c.uid, c.inContacts) {
+                    value = if (c.inContacts && io.github.barista9409.meishi.contacts.ContactsReader.canRead(ctx))
+                        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { runCatching { io.github.barista9409.meishi.contacts.ContactsReader(ctx).findByCard(c.uid) }.getOrNull() }
+                    else null
+                }
+                contactId?.let { cid ->
+                    TextButton(onClick = { onContact(cid) }, modifier = Modifier.padding(horizontal = 8.dp)) {
+                        Icon(Icons.Default.Contacts, null); Spacer(Modifier.width(8.dp)); Text("連絡先を見る")
+                    }
+                }
                 // Google の連絡先に入れる（名刺ごと。最初はオフ）
                 val account = remember(c.inContacts) { io.github.barista9409.meishi.Settings(ctx).contactsAccount }
                 Row(

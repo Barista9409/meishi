@@ -57,7 +57,7 @@ class GitHub(private val repo: String, private val token: String) {
         } catch (e: HttpError) {
             if (e.code != 409 && e.code != 404) throw e
             // 空のリポジトリには、まず説明のファイルを1つ置く（Git のデータの API は空だと使えない）
-            val readme = "# 名刺管理のデータ\n\n名刺管理アプリが同期するデータです。非公開のまま使ってください。\n"
+            val readme = "# 名刺と連絡先のデータ\n\nAndroid アプリ「名刺と連絡先」が同期するデータです。非公開のまま使ってください。AI は 仕様.md を読んでください。\n"
             call("/contents/README.md", "PUT", JSONObject().put("message", "はじめのファイル").put("content",
                 android.util.Base64.encodeToString(readme.toByteArray(), android.util.Base64.NO_WRAP)))
             call("/git/ref/heads/$branch")!!

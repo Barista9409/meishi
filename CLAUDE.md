@@ -10,3 +10,4 @@
   - Google の連絡先への追加（本人が名刺ごとにオンにしたときだけ。最初は全部オフ。名前・所属先・部署・役職・電話・メール・住所・URL だけで、メモ・タグ・画像は入れない。入れる先は本人が選んだ Google アカウント）
 - 変更したら `./gradlew testDebugUnitTest assembleDebug` を通す。読み取りの規則（`CardParser`）を変えたら `CardParserTest` に例を足す
 - リリースは README の「リリース」の手順（Actions の Release を手動実行）
+- AI 向けの仕様書は `docs/ai/spec.md`（アプリが同期先に `仕様.md` として配る）。データの形・同期・AI への決まりを変えたら、ここも直し、「仕様の版」を上げて「版の記録」に1行足す

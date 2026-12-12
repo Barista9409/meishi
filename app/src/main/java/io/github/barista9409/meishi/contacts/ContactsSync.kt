@@ -170,7 +170,7 @@ class ContactsSync(private val context: Context) {
             )
         }
         splitUrls(c.url).forEach { row(Website.CONTENT_ITEM_TYPE, Website.URL to it, Website.TYPE to Website.TYPE_WORK) }
-        row(Note.CONTENT_ITEM_TYPE, Note.NOTE to "名刺管理アプリから入れた連絡先です。直すときはアプリの名刺を直してください（ここで直しても、名刺を直すと上書きされます）\n[meishi:${c.uid}]")
+        row(Note.CONTENT_ITEM_TYPE, Note.NOTE to "「名刺と連絡先」アプリから入れた連絡先です。直すときはアプリの名刺を直してください（ここで直しても、名刺を直すと上書きされます）\n[meishi:${c.uid}]")
         return out
     }
 

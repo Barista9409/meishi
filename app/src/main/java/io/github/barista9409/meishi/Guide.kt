@@ -2,7 +2,7 @@ package io.github.barista9409.meishi
 
 /**
  * アプリの中で見せる説明（人に教えるときの文と、AI と使うときの手引き）と、
- * 同期先のリポジトリに置く AI 向けの決まり（CLAUDE.md・AGENTS.md）。
+ * 同期先のリポジトリに置く AI 向けの仕様書は docs/ai/spec.md（sync/Spec.kt が配る）。
  * 実在の人や会社の情報は書かない
  */
 object Guide {
@@ -11,8 +11,8 @@ object Guide {
     const val PAGE_URL = "https://github.com/Barista9409/meishi#readme"
 
     val SHARE_TEXT = """
-        名刺管理アプリ（Android）
-        名刺を撮るだけで文字を読み取って登録できます。データと画像は端末の中だけに保存します。Wantedly People からの移行、GitHub の非公開リポジトリとの同期（Claude・ChatGPT に名刺の登録や整理を頼める）にも対応しています。
+        名刺と連絡先（Android アプリ）
+        名刺を撮るだけで文字を読み取って登録できます。端末の連絡先も、アカウントを切り替えて探せます。データと画像は端末の中だけに保存します。Wantedly People からの移行、GitHub の非公開リポジトリとの同期（Claude・ChatGPT に名刺の登録や整理を頼める）にも対応しています。
 
         ダウンロード：$APK_URL
 
@@ -42,18 +42,18 @@ object Guide {
             1. GitHub に非公開（Private）のリポジトリを作る（例：meishi-data）
             2. GitHub の Settings → Developer settings → Personal access tokens → Fine-grained tokens で鍵を作る。リポジトリはそれだけを選び、Contents を Read and write にする
             3. このアプリの設定 →「GitHub で同期」に、リポジトリ（持ち主/名前）と鍵を入れて「保存して同期」
-            4. アプリが名刺（cards/）と画像（images/）を送り、AI 向けの決まり（CLAUDE.md と AGENTS.md）も置きます
+            4. アプリが名刺（cards/）と画像（images/）を送り、AI 向けの仕様書（仕様.md）と入口（CLAUDE.md と AGENTS.md）も置きます。仕様書はアプリを更新すると最新になります
             鍵はアプリにだけ入れてください。AI のチャットには貼らないでください。
         """.trimIndent()),
         Part("Claude で使う", """
             ・Claude の「Claude Code」（claude.ai/code や Claude アプリのコードの画面）で、GitHub をつないでリポジトリを選び、頼みたいことを書きます。写真もそのまま送れます
-            ・Claude はリポジトリの CLAUDE.md を読んで、名刺の形や決まりに従います
+            ・Claude はリポジトリの CLAUDE.md から仕様.md を読んで、データの形や決まりに従います
             ・直したら main に送ってもらいます（「main に push して」と頼む）
             ・ふつうのチャットで GitHub をつなぐだけだと、読むことしかできません
         """.trimIndent()),
         Part("ChatGPT で使う", """
             ・ChatGPT の「Codex」で GitHub をつないでリポジトリを選び、頼みたいことを書きます
-            ・Codex はリポジトリの AGENTS.md を読んで、名刺の形や決まりに従います
+            ・Codex はリポジトリの AGENTS.md から仕様.md を読んで、データの形や決まりに従います
             ・Codex は直した内容をプルリクエストで出すことがあります。GitHub でそれを取り込む（Merge する）と、アプリに届きます（アプリは main だけを見ます）
             ・ふつうのチャットの GitHub 連携は、読むことしかできません
         """.trimIndent()),
@@ -75,34 +75,8 @@ object Guide {
             ・AI に頼むと、名刺の情報がそのサービス（Anthropic・OpenAI）に送られます。会話を学習に使わない設定になっているか確かめてください
             ・リポジトリは非公開のままにしてください。公開にすると誰でも見られます
             ・AI も間違えます。大きく直してもらったあとは、何枚か確かめてください。GitHub の履歴から前の状態に戻せます
-            ・消すのは頼んだときだけにするよう、決まりに書いてあります
+            ・消すのは頼んだときだけにするよう、仕様書に書いてあります
+            ・CLAUDE.md・AGENTS.md の下の「本人のメモ」に、AI に守ってほしいことを書けます（アプリは書き換えません）
         """.trimIndent()),
     )
-
-    /** 同期先に置く、AI 向けの決まり。リポジトリにまだないときだけアプリが置く（人や AI が書き換えたものは上書きしない） */
-    val REPO_RULES = """
-        # 名刺管理アプリのデータ（非公開）
-        名刺管理アプリ（Android。https://github.com/Barista9409/meishi ）が同期するデータ。**実在の人の個人情報**なので、このリポジトリの外へ中身を出さない。リポジトリを公開にしない。
-        （Claude は CLAUDE.md、ChatGPT の Codex は AGENTS.md を読む。中身は同じ）
-
-        ## 形
-        - `cards/<uid>.json`：名刺1枚＝1ファイル（UTF-8、字下げ2）。ファイル名の uid と中の uid は同じ
-        - `images/<ファイル名>.jpg`：名刺の画像（JPEG。長辺 1600px まで・画質 85 くらい。1枚 150KB 前後）。名刺の `frontImage`（表）/ `backImage`（裏）にファイル名を書く
-        - 項目：uid, name（氏名。姓と名の間は半角空白）, nameKana（よみ。ひらがな）, company, companyKana, department, title, postalCode, address, phone, mobile, fax, email, url, other（項目に入らない情報）, memo, tags（改行区切り）, metAt（名刺交換日）, frontImage, backImage, ocrText（読み取った全文。検索用）, needsReview（要確認）, favorite, inContacts（Google の連絡先に入れる。true のときだけ書く。本人に頼まれたときだけ変える）, createdAt, updatedAt
-        - 日時はすべてエポックミリ秒。電話番号は数字だけ
-
-        ## アプリとの同期
-        - アプリは main だけを見る。名刺を変えると数秒後に送り、開いたとき・画面に戻ったとき・15分ごとに受け取る
-        - 名刺ごとに、前回の同期から変わったほうに合わせる。両方で変わっていたら **updatedAt の新しいほう**
-        - ファイルを消すと、アプリからも消える（アプリで直していたら残る）
-        - どの名刺にも使われていない `images/` の画像は、アプリが消す
-
-        ## 直す・足すときの決まり
-        - 名刺を直したら **updatedAt を今の時刻にする**（しないとアプリに入らないことがある）
-        - 名刺を足すときは、uid を新しく作り（例：`claude-` や `chatgpt-` のあとに UUID）、画像を `images/` に置いて、createdAt・updatedAt を今の時刻にする
-        - 直して確かめ終えた名刺は needsReview を false にする
-        - 1つの用事ごとにコミットし、main に送る。送れなかったら取り込み直して（pull --rebase）からやり直す
-        - 消すのは本人が求めたときだけ。重複をまとめるときは、残すほうに情報を寄せてから消す
-        - 鍵（トークン）やパスワードをリポジトリに書かない
-    """.trimIndent() + "\n"
 }
