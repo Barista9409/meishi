@@ -28,7 +28,7 @@ class Labels(private val context: Context) {
             if (same == null) {
                 cr.update(android.content.ContentUris.withAppendedId(Groups.CONTENT_URI, id), android.content.ContentValues().apply { put(Groups.TITLE, name) }, null, null)
             } else {
-                // 付いている人を新しいほうへ移し（もう付いている人はそのまま）、古いラベルを消す
+                // 付いている人を新しいほうへ移し（もう付いている人はそのまま）、古いラベルからは外す（古いラベルは空のまま残す）
                 val has = mutableSetOf<Long>()
                 cr.query(Data.CONTENT_URI, arrayOf(Data.RAW_CONTACT_ID), "${Data.MIMETYPE} = ? AND ${GroupMembership.GROUP_ROW_ID} = ?",
                     arrayOf(GroupMembership.CONTENT_ITEM_TYPE, same.toString()), null)?.use { c -> while (c.moveToNext()) has += c.getLong(0) }
@@ -46,22 +46,18 @@ class Labels(private val context: Context) {
         }
     }
 
-    /** ラベルを消す（全アカウントの同じ名前のラベル）。連絡先は消えない */
+    /** ラベルを消す（全アカウントの同じ名前のラベルから全員を外す。ラベルそのものは空のまま残す）。連絡先は消えない */
     fun delete(title: String) {
         groups(title).forEach { (id, _) -> emptyThenDelete(id) }
     }
 
     /**
-     * ラベルを消すときは、先に全員からラベルを外して空にしてから消す。
-     * Google の連絡先は「ラベルと中の連絡先をまとめて消す」こともできるので、中に人が入ったまま消すと、同期で人まで消えることがある
+     * ラベルから全員を外す。ラベルそのもの（グループ）は消さない。
+     * Google の連絡先では、ラベルを消すと中の連絡先まで消えることがあり、実際に端末から人が消えたため。
+     * だれもいないラベルはアプリの一覧には出ないので、消したのと同じに見える
      */
     private fun emptyThenDelete(id: Long) {
         cr.delete(Data.CONTENT_URI, "${Data.MIMETYPE} = ? AND ${GroupMembership.GROUP_ROW_ID} = ?", arrayOf(GroupMembership.CONTENT_ITEM_TYPE, id.toString()))
-        val left = cr.query(Data.CONTENT_URI, arrayOf(Data._ID), "${Data.MIMETYPE} = ? AND ${GroupMembership.GROUP_ROW_ID} = ?",
-            arrayOf(GroupMembership.CONTENT_ITEM_TYPE, id.toString()), null)?.use { it.count } ?: 0
-        // 外しきれなかったら、ラベルは消さずに残す（人を守るほうを選ぶ）
-        if (left == 0) cr.delete(android.content.ContentUris.withAppendedId(Groups.CONTENT_URI, id), null, null)
-        else error("ラベルから外しきれなかったので、ラベルは消していません")
     }
 
     /** その名前のラベル（ID・アカウント） */

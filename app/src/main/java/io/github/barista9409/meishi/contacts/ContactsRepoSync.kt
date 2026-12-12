@@ -451,8 +451,8 @@ class ContactsRepoSync(private val context: Context) {
         private const val VANISHED = "vanished"
         private const val VANISHED_OK = "vanished_ok"
         private const val DELETED_HERE_IDS = "deleted_here"
-        /** アプリの外で一度にこの数より多く消えたら、GitHub からは消さずに本人に確かめる */
-        const val VANISH_CONFIRM = 3
+        /** アプリの外でこの数以上消えたら、GitHub からは消さずに本人に確かめる（1件でも確かめる） */
+        const val VANISH_CONFIRM = 1
 
         /** バックアップ（ドライブなど）に連絡先も入れるか */
         fun backupEnabled(context: Context) = io.github.barista9409.meishi.Settings(context).backupContacts && ContactsSync.hasPermission(context)
