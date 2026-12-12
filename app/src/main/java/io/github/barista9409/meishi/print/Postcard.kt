@@ -9,8 +9,12 @@ import android.graphics.Typeface
 import android.os.Build
 import java.io.File
 
-/** 差出人（はがきの左下） */
+/** 差出人（はがきの左下）。送り主ごとに持つ（家族・仕事など） */
 data class Sender(
+    /** 送り主の呼び名（「家族」「仕事」など）。2つめからは年の記録の名前のうしろに付く（「年賀2026・仕事」） */
+    val profile: String = "",
+    /** この送り主でいつも使う送り先のラベル */
+    val label: String? = null,
     val show: Boolean = true,
     val postal: String = "",
     val address: List<String> = emptyList(),
@@ -88,18 +92,29 @@ object Postcard {
         // 郵便番号
         Atena.digits(a.postal).take(7).forEachIndexed { i, ch -> centered(canvas, ch.toString(), TO_BOX_X[i] + TO_BOX_W / 2, TO_BOX_Y + TO_BOX_H / 2, 5.6f, ink) }
 
-        // 住所（右から縦に。1行目は右端、2行目は少し下げて左に）
+        // 住所（右から縦に）。1行目は郵便番号の枠の右端にそろえ、枠の少し下から。
+        // 2行目（建物など）は1行目の左に、1字以上下げて、下を1行目の終わりにそろえる
         val lines = a.address.map { Atena.vertical(it) }.filter { it.isNotBlank() }
+        val addrSize = 5.6f
+        val addrTop = 25f
+        val addrBottom = 118f
+        val addrX = 88f
+        val line1Len = minOf(lines.firstOrNull()?.length?.times(addrSize) ?: 0f, addrBottom - addrTop)
         lines.forEachIndexed { i, line ->
-            val x = 90f - i * 7.5f
-            vertical(canvas, line, x, 26f + if (i == 0) 0f else 12f, 108f - if (i == 0) 0f else 12f, 6.2f, ink)
+            val x = addrX - i * (addrSize + 1.6f)
+            if (i == 0) vertical(canvas, line, x, addrTop, addrBottom - addrTop, addrSize, ink)
+            else {
+                val len = minOf(line.length * addrSize, addrBottom - addrTop - addrSize)
+                val t = maxOf(addrTop + addrSize * 1.5f, addrTop + line1Len - len)
+                vertical(canvas, line, x, t, addrBottom - t, addrSize, ink)
+            }
         }
-        // 会社・部署（住所の左に小さく）
+        // 会社・部署（住所の左に、住所より小さく、名前より上から）
         val org = (if (a.showOrg) listOf(a.company, a.department) else emptyList()).filter { it.isNotBlank() }.map { Atena.vertical(it) }
-        val orgX0 = 90f - lines.size.coerceAtLeast(1) * 7.5f - 1f
-        org.forEachIndexed { i, t -> vertical(canvas, t, orgX0 - i * 6f, 32f, 70f, 5f, ink) }
+        val orgX0 = addrX - lines.size.coerceAtLeast(1) * (addrSize + 1.6f) - 1.5f
+        org.forEachIndexed { i, t -> vertical(canvas, t, orgX0 - i * 5.6f, addrTop + addrSize * 2, 62f, 4.6f, ink) }
 
-        // 名前（まん中に大きく）。姓と名の間は半字あけ、敬称は名前のすぐ下に1字あけて。
+        // 名前（まん中に大きく、上下に均等に配る）。姓と名の間は少しあけ、敬称は同じ大きさで名のすぐ下に。
         // 連名は左に並べ、名の頭と敬称の高さをそろえる（姓が違う人は「姓 名」で同じ形に）
         val people = buildList {
             add(a.family to a.given)
@@ -107,33 +122,48 @@ object Postcard {
         }
         val famLen = people.maxOf { it.first.length }
         val givLen = people.maxOf { it.second.length }
-        val units = famLen + (if (givLen > 0 && famLen > 0) 0.5f else 0f) + givLen + 1f + a.honorific.length
-        val nameSize = minOf(if (people.size >= 3) 9f else 10.5f, 108f / units)
-        val gap = nameSize * 1.4f
-        val centerX = (if (org.isEmpty()) 50f else 46f) + (people.size - 1) * gap / 2
-        val top = 32f
-        val givenTop = top + (famLen + if (famLen > 0 && givLen > 0) 0.5f else 0f) * nameSize
-        val honTop = givenTop + givLen * nameSize + nameSize
+        val nameGap = if (givLen > 0 && famLen > 0) 0.4f else 0f
+        val honGap = 0.4f
+        val chars = famLen + givLen + a.honorific.length
+        val units = chars + nameGap + honGap
+        val top = 31f
+        val span = 92f   // 名前から敬称までの長さのめやす（はがきの下から 25mm ほどあける）
+        val nameSize = minOf(if (people.size >= 3) 11f else if (people.size == 2) 13f else 15f, span / units)
+        // 短い名前は字の間を少しあけて、間延びしすぎない程度に長さをそろえる
+        val track = ((span - units * nameSize) / maxOf(chars - 1, 1)).coerceIn(0f, nameSize * 0.35f)
+        val step = nameSize + track
+        val colGap = nameSize * 1.25f
+        val centerX = (if (org.isEmpty()) 51f else 47f) + (people.size - 1) * colGap / 2
+        val givenTop = top + famLen * step + nameGap * nameSize
+        val honTop = givenTop + givLen * step + (honGap * nameSize)
         people.forEachIndexed { i, (fam, giv) ->
-            val x = centerX - i * gap
+            val x = centerX - i * colGap
             // 姓は名の上にそろえて下づめ（連名で名だけの人は姓を書かない）
-            if (fam.isNotEmpty()) vertical(canvas, fam, x, top + (famLen - fam.length) * nameSize, fam.length * nameSize, nameSize, ink)
-            if (giv.isNotEmpty()) vertical(canvas, giv, x, givenTop, giv.length * nameSize, nameSize, ink)
-            vertical(canvas, a.honorific, x, honTop, a.honorific.length * nameSize, nameSize, ink)
+            if (fam.isNotEmpty()) spaced(canvas, fam, x, top + (famLen - fam.length) * step, nameSize, step, ink)
+            if (giv.isNotEmpty()) spaced(canvas, giv, x, givenTop, nameSize, step, ink)
+            spaced(canvas, a.honorific, x, honTop, nameSize, step, ink)
         }
 
-        // 差出人（左下）
+        // 差出人（左下）。住所は右に小さく、名前は左に大きく。どちらも下を郵便番号の枠の上でそろえる
         if (s.show && (s.family.isNotBlank() || s.address.any { it.isNotBlank() })) {
             Atena.digits(s.postal).take(7).forEachIndexed { i, ch -> centered(canvas, ch.toString(), FROM_BOX_X[i] + FROM_BOX_W / 2, FROM_BOX_Y + FROM_BOX_H / 2, 4f, ink) }
+            val bottom = 123f
             val sl = s.address.map { Atena.vertical(it) }.filter { it.isNotBlank() }
-            sl.forEachIndexed { i, line -> vertical(canvas, line, 31f - i * 4.6f, 76f + if (i == 0) 0f else 5f, 47f - if (i == 0) 0f else 5f, 3.8f, ink) }
+            val az = 3.6f
+            sl.forEachIndexed { i, line ->
+                val len = minOf(line.length * az, 48f)
+                vertical(canvas, line, 32f - i * (az + 1f), if (i == 0) bottom - 4f - len else bottom - len, len, az, ink)
+            }
             val me = listOf(s.family to s.given) + s.joint.map { "" to it }
-            val sx = 31f - sl.size.coerceAtLeast(1) * 4.6f - 1.5f
-            val fz = 4.8f
-            val gTop = 84f + (s.family.length + if (s.family.isNotEmpty()) 0.5f else 0f) * fz
+            val fz = 5.4f
+            val sx = 32f - sl.size.coerceAtLeast(1) * (az + 1f) - fz * 0.6f
+            val sFam = s.family.length; val sGiv = me.maxOf { it.second.length }
+            val sLen = (sFam + sGiv + (if (sFam > 0 && sGiv > 0) 0.4f else 0f)) * fz
+            val sTop = bottom - sLen
             me.forEachIndexed { i, (fam, giv) ->
-                if (fam.isNotEmpty()) vertical(canvas, fam, sx - i * 5.5f, 84f, fam.length * fz, fz, ink)
-                if (giv.isNotEmpty()) vertical(canvas, giv, sx - i * 5.5f, gTop, 124f - gTop, fz, ink)
+                val x = sx - i * fz * 1.3f
+                if (fam.isNotEmpty()) spaced(canvas, fam, x, sTop, fz, fz, ink)
+                if (giv.isNotEmpty()) spaced(canvas, giv, x, bottom - sGiv * fz, fz, fz, ink)
             }
         }
         canvas.restore()
@@ -179,6 +209,8 @@ object Postcard {
             val cy = y + sz / 2
             when {
                 ch == ' ' || ch == '\u3000' -> {}
+                // 番地の区切り（―）は字の半分ほどの短い縦線に
+                ch == '―' -> { val sp = Paint(p).apply { style = Paint.Style.STROKE; strokeWidth = sz * 0.07f }; canvas.drawLine(x, cy - sz * 0.28f, x, cy + sz * 0.28f, sp) }
                 ch in ROTATE -> { canvas.save(); canvas.rotate(90f, x, cy); canvas.drawText(s, x, cy + base, p); canvas.restore() }
                 ch in SMALL -> canvas.drawText(s, x + sz * 0.1f, cy + base - sz * 0.1f, p)
                 ch in PUNCT -> canvas.drawText(s, x + sz * 0.6f, cy + base - sz * 0.55f, p)
@@ -186,6 +218,11 @@ object Postcard {
             }
             y += sz
         }
+    }
+
+    /** 名前用：1字ずつ step の間隔で縦に置く */
+    private fun spaced(canvas: Canvas, text: String, x: Float, top: Float, size: Float, step: Float, p: Paint) {
+        text.forEachIndexed { i, ch -> vertical(canvas, ch.toString(), x, top + i * step, size, size, p) }
     }
 
     /** 見本の画像（幅 px） */

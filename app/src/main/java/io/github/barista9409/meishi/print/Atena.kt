@@ -25,6 +25,8 @@ data class Atena(
     val showOrg: Boolean = true,
     /** 端末の連絡先の ID（連絡先から作ったときだけ。連絡先そのものを直すのに使う） */
     val contactId: Long = 0,
+    /** ラベル（年賀状の年ごとの記録を見るのに使う） */
+    val labels: List<String> = emptyList(),
 ) {
     /** 足りないもの（あれば警告） */
     val problems: List<String> get() = buildList {

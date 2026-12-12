@@ -67,7 +67,7 @@ object Sources {
             Atena("c:${p.lookupKey}", p.name, zip, Atena.splitAddress(addr),
                 if (company == family) "" else company, dept, family, given, emptyList(), Atena.honorificFor(family, given),
                 // 自宅の住所あてなら所属先は入れない（仕事の住所か、住所の種類が自宅でないときだけ入れる）
-                showOrg = p.id !in home, contactId = p.id)
+                showOrg = p.id !in home, contactId = p.id, labels = p.labels)
         }
     }
 
@@ -78,6 +78,6 @@ object Sources {
         val given = if (person) parts.getOrElse(1) { "" } else ""
         Atena("n:${c.uid}", c.name.ifBlank { c.company }, c.postalCode, Atena.splitAddress(c.address),
             if (person) c.company else "", if (person) c.department else "", family, given, emptyList(),
-            if (person) "様" else "御中")
+            if (person) "様" else "御中", labels = c.tagList)
     }
 }
