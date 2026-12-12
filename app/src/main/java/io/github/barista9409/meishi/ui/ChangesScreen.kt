@@ -90,6 +90,22 @@ fun ChangesScreen(onBack: () -> Unit) {
     }
     val time = remember { SimpleDateFormat("M/d HH:mm", Locale.JAPAN) }
 
+    fun undoAll(l: List<ChangeLog.Entry>) = scope.launch {
+        var ok = 0
+        withContext(Dispatchers.IO) {
+            for (e in l) runCatching {
+                when (e.kind) {
+                    ChangeLog.Kind.CARD -> undoCard(CardRepository(ctx), e)
+                    ChangeLog.Kind.CONTACT -> SyncEngine.lock.withLock { ContactsRepoSync(ctx).undo(e) }
+                }
+                ChangeLog(ctx).markUndone(e.key); ok++
+            }
+        }
+        message = if (ok == l.size) "${ok}件を戻しました。GitHub にも送ります" else "${l.size}件のうち${ok}件を戻しました（戻せなかったものがあります）"
+        SyncWorker.requestSoon(ctx)
+        reload++
+    }
+
     fun undo(e: ChangeLog.Entry) = scope.launch {
         val r = withContext(Dispatchers.IO) {
             runCatching {
@@ -108,7 +124,9 @@ fun ChangesScreen(onBack: () -> Unit) {
     val c = ios()
     val clock = remember { SimpleDateFormat("HH:mm", Locale.JAPAN) }
     // 日付ごとにまとめる（今日・昨日・それより前は「12月11日（木）」）
-    val days = remember(entries) { entries.groupBy { dayOf(it.at) }.toList() }
+    val days = remember(entries) { entries.groupBy { dayOf(it.at) }.toList().map { (d, l) -> d to batches(l) } }
+    var open by remember { mutableStateOf(setOf<String>()) }
+    var askMany by remember { mutableStateOf<List<ChangeLog.Entry>?>(null) }
     Column(Modifier.fillMaxSize().background(c.grouped).statusBarsPadding().navigationBarsPadding()) {
         Row(Modifier.fillMaxWidth().height(44.dp), verticalAlignment = Alignment.CenterVertically) {
             Row(Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClick = onBack).padding(horizontal = 8.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -138,20 +156,35 @@ fun ChangesScreen(onBack: () -> Unit) {
                 }
                 item(key = "g_$day") {
                     Column(Modifier.padding(horizontal = 16.dp).fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(c.card)) {
-                        list.forEachIndexed { i, e ->
+                        list.forEachIndexed { i, b ->
+                            val e = b.first()
                             val (word, color) = actionOf(e.action)
-                            Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                                // 何をしたかは色の札で
+                            val many = b.size > 1
+                            val isOpen = e.key in open
+                            val left = b.filter { !it.undone }
+                            // 同じ操作でまとめて起きた変更は1行に（押すと中身が開く）
+                            Row(Modifier.fillMaxWidth().clickable(enabled = many) { open = if (isOpen) open - e.key else open + e.key }
+                                .padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                                 Text(word, Modifier.width(56.dp).clip(RoundedCornerShape(6.dp)).background(color.copy(alpha = 0.18f)).padding(vertical = 2.dp),
                                     color = color, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center, maxLines = 1)
                                 Spacer(Modifier.width(12.dp))
                                 Column(Modifier.weight(1f)) {
-                                    Text(e.title.ifBlank { "（名前なし）" }, color = if (e.undone) c.sub else c.label, fontSize = 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Text(clock.format(Date(e.at)) + "・" + if (e.kind == ChangeLog.Kind.CARD) "名刺" else "連絡先", color = c.sub, fontSize = 13.sp)
+                                    Text(if (many) "${e.title.ifBlank { "（名前なし）" }} ほか${b.size - 1}件" else e.title.ifBlank { "（名前なし）" },
+                                        color = if (left.isEmpty()) c.sub else c.label, fontSize = 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(clock.format(Date(e.at)) + "・" + (if (e.kind == ChangeLog.Kind.CARD) "名刺" else "連絡先") + if (many) "・${b.size}件" + (if (isOpen) "　▲" else "　▼") else "",
+                                        color = c.sub, fontSize = 13.sp)
                                 }
-                                if (e.undone) Text("戻した", Modifier.padding(horizontal = 8.dp), color = c.sub, fontSize = 15.sp)
-                                else Text("戻す", Modifier.clip(RoundedCornerShape(50)).background(c.fill).clickable { ask = e }.padding(horizontal = 14.dp, vertical = 6.dp),
+                                if (left.isEmpty()) Text("戻した", Modifier.padding(horizontal = 8.dp), color = c.sub, fontSize = 15.sp)
+                                else Text(if (many && left.size > 1) "まとめて戻す" else "戻す", Modifier.clip(RoundedCornerShape(50)).background(c.fill)
+                                    .clickable { if (left.size == 1) ask = left.first() else askMany = left }.padding(horizontal = 14.dp, vertical = 6.dp),
                                     color = c.blue, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                            if (many && isOpen) b.forEach { x ->
+                                Row(Modifier.fillMaxWidth().padding(start = 84.dp, end = 8.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Text(x.title.ifBlank { "（名前なし）" }, Modifier.weight(1f), color = if (x.undone) c.sub else c.label, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    if (x.undone) Text("戻した", Modifier.padding(horizontal = 8.dp), color = c.sub, fontSize = 13.sp)
+                                    else Text("戻す", Modifier.clip(RoundedCornerShape(50)).clickable { ask = x }.padding(horizontal = 12.dp, vertical = 4.dp), color = c.blue, fontSize = 15.sp)
+                                }
                             }
                             if (i < list.lastIndex) Box(Modifier.fillMaxWidth().padding(start = 84.dp).height(0.5.dp).background(c.line))
                         }
@@ -161,6 +194,14 @@ fun ChangesScreen(onBack: () -> Unit) {
         }
     }
 
+    askMany?.let { l ->
+        AlertDialog(
+            onDismissRequest = { askMany = null },
+            text = { Text("「${l.first().title}」ほか${l.size - 1}件を、まとめて元に戻しますか？") },
+            confirmButton = { TextButton(onClick = { askMany = null; undoAll(l) }) { Text("まとめて戻す") } },
+            dismissButton = { TextButton(onClick = { askMany = null }) { Text("やめる") } },
+        )
+    }
     ask?.let { e ->
         AlertDialog(
             onDismissRequest = { ask = null },
@@ -185,10 +226,21 @@ private fun dayOf(t: Long): String {
     val d = c.get(java.util.Calendar.DAY_OF_YEAR) to c.get(java.util.Calendar.YEAR)
     val y = java.util.Calendar.getInstance().apply { add(java.util.Calendar.DAY_OF_YEAR, -1) }
     return when {
-        d == today -> "今日"
-        d == (y.get(java.util.Calendar.DAY_OF_YEAR) to y.get(java.util.Calendar.YEAR)) -> "昨日"
+        d == today -> "今日 " + SimpleDateFormat("M月d日（E）", Locale.JAPAN).format(Date(t))
+        d == (y.get(java.util.Calendar.DAY_OF_YEAR) to y.get(java.util.Calendar.YEAR)) -> "昨日 " + SimpleDateFormat("M月d日（E）", Locale.JAPAN).format(Date(t))
         else -> SimpleDateFormat("M月d日（E）", Locale.JAPAN).format(Date(t))
     }
+}
+
+/** 同じ操作でまとめて起きた変更（同じ種類・同じこと・2分以内に続いたもの）を1つにまとめる */
+private fun batches(list: List<ChangeLog.Entry>): List<List<ChangeLog.Entry>> {
+    val out = mutableListOf<MutableList<ChangeLog.Entry>>()
+    for (e in list) {
+        val last = out.lastOrNull()?.last()
+        if (last != null && last.kind == e.kind && last.action == e.action && kotlin.math.abs(last.at - e.at) <= 2 * 60 * 1000) out.last() += e
+        else out += mutableListOf(e)
+    }
+    return out
 }
 
 /** 何をしたか（短いことばと色） */

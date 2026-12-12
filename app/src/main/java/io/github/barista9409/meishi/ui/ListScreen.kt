@@ -294,7 +294,8 @@ fun ListScreen(
 
             when {
                 all.isEmpty() && processing == 0 -> EmptyState(onScan = scanner.scan, onSettings = onSettings)
-                tab == 0 -> Box(Modifier.fillMaxSize()) {
+                // いちばん上でさらに引き下げると同期（くるくるを出す）
+                tab == 0 -> SyncPullBox(Modifier.fillMaxSize()) {
                     CardList(cards, sort, filter, all.size, c, onClear = { vm.filter.value = Filter() },
                         onOpen = { id -> if (selecting) selected = if (id in selected) selected - id else selected + id else onOpen(id) },
                         onContacts = ::toggleContacts, selecting = selecting, selected = selected, pinTop = members == null && filter.tag == null && !filter.favoritesOnly && filter.query.isBlank(),
@@ -318,7 +319,7 @@ fun ListScreen(
                             .padding(horizontal = 14.dp, vertical = 10.dp), color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }
-                else -> CompanyList(companies, c) { name -> vm.filter.value = filter.copy(company = name); tab = 0 }
+                else -> SyncPullBox(Modifier.fillMaxSize()) { CompanyList(companies, c) { name -> vm.filter.value = filter.copy(company = name); tab = 0 } }
             }
         }
     }

@@ -111,6 +111,25 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
                 OneTimeWorkRequestBuilder<SyncWorker>().setConstraints(network).build())
         }
 
+        /**
+         * 今すぐ同期して、終わるまで待つ（引き下げて更新するとき）。終わったら結果の文、時間切れなら null
+         */
+        suspend fun runAndWait(context: Context, timeoutMs: Long = 90_000): String? {
+            val wm = WorkManager.getInstance(context)
+            fun busy() = runCatching { wm.getWorkInfosForUniqueWork(SOON).get() }.getOrDefault(emptyList())
+                .any { !it.state.isFinished }
+            // 送る途中のものがあれば、それが終わるのを待ってから新しく始める
+            val start = System.currentTimeMillis()
+            while (busy() && System.currentTimeMillis() - start < timeoutMs) kotlinx.coroutines.delay(400)
+            runNow(context)
+            kotlinx.coroutines.delay(300)
+            while (busy()) {
+                if (System.currentTimeMillis() - start > timeoutMs) return null
+                kotlinx.coroutines.delay(400)
+            }
+            return SyncSettings(context).lastResult.ifBlank { "同期しました" }
+        }
+
         /** 名刺を変えたら、少し待ってから送る（続けて変えたときにまとめるため。待つのは数秒） */
         fun requestSoon(context: Context) {
             if (!SyncSettings(context).configured) return

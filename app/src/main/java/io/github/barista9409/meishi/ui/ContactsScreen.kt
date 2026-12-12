@@ -408,7 +408,8 @@ fun ContactsScreen(onOpen: (Long) -> Unit, onOpenCard: (String) -> Unit, onSetti
             var i = 0
             groups.map { (h, list) -> (h to i).also { i += 1 + list.size } }
         }
-        Box(Modifier.fillMaxSize()) {
+        // いちばん上でさらに引き下げると同期（くるくるを出す）
+        SyncPullBox(Modifier.fillMaxSize(), onReload = reload) {
             LazyColumn(state = listState, contentPadding = PaddingValues(bottom = 96.dp)) {
                 groups.forEach { (header, list) ->
                     stickyHeader(key = "h_$header") {
