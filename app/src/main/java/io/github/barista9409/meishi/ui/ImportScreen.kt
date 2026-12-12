@@ -205,7 +205,7 @@ fun ImportScreen(vm: MainViewModel, onBack: () -> Unit) {
                 }
                 if (s !is ImportRunner.Source.Backup) {
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.clickable { skipDup = !skipDup }) {
-                        Checkbox(skipDup, { skipDup = it }); Text("同じ人（メールが同じ、または名前と会社が同じ）はとばす")
+                        Checkbox(skipDup, { skipDup = it }); Text("同じ人（メールが同じ、または名前と所属先が同じ）はとばす")
                     }
                 }
                 if (s is ImportRunner.Source.Table && fields.any { it == Field.FRONT_IMAGE || it == Field.BACK_IMAGE }) {

@@ -64,7 +64,7 @@ import java.io.File
 import java.util.TimeZone
 
 private enum class EditField(val label: String, val keyboard: KeyboardType = KeyboardType.Text, val multi: Boolean = false) {
-    NAME("氏名"), NAME_KANA("氏名（よみ）"), COMPANY("会社名"), COMPANY_KANA("会社名（よみ）"), DEPARTMENT("部署"), TITLE("役職"),
+    NAME("氏名"), NAME_KANA("氏名（よみ）"), COMPANY("所属先"), COMPANY_KANA("所属先（よみ）"), DEPARTMENT("部署"), TITLE("役職"),
     PHONE("電話", KeyboardType.Phone), MOBILE("携帯", KeyboardType.Phone), FAX("FAX", KeyboardType.Phone),
     EMAIL("メール", KeyboardType.Email), URL("URL", KeyboardType.Uri), POSTAL("郵便番号", KeyboardType.Number),
     ADDRESS("住所", multi = true), MEMO("メモ", multi = true), OTHER("その他", multi = true);

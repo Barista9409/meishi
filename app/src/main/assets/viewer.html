@@ -46,9 +46,9 @@ header{position:sticky;top:0;background:var(--bg);z-index:5;padding:12px 12px 0}
  <label class="search"><svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><path d="M15.5 14h-.79l-.28-.27A6.47 6.47 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z"/></svg>
  <input id="q" type="search" placeholder="名刺を探す" autocomplete="off"></label>
  <div class="chips" id="chips"></div>
- <div class="tabs"><div class="tab on" data-t="c">名刺</div><div class="tab" data-t="g">会社</div></div>
+ <div class="tabs"><div class="tab on" data-t="c">名刺</div><div class="tab" data-t="g">所属先</div></div>
 </header>
-<div class="bar"><span id="cnt"></span><select id="sort"><option value="added">追加した順</option><option value="name">名前順</option><option value="company">会社名順</option></select></div>
+<div class="bar"><span id="cnt"></span><select id="sort"><option value="added">追加した順</option><option value="name">名前順</option><option value="company">所属先順</option></select></div>
 <main id="list"></main>
 <div id="d"></div>
 <div id="z"><button class="ib" onclick="z.style.display='none'">✕</button><img id="zi"></div>
@@ -71,7 +71,7 @@ function sorted(l){const by=(f)=>(a,b)=>f(a)<f(b)?-1:f(a)>f(b)?1:0;
  if(st.sort==='added')return l.sort((a,b)=>b.metAt-a.metAt);
  if(st.sort==='name')return l.sort((a,b)=>(!a._nk)-(!b._nk)||by(c=>c._nk)(a,b));
  return l.sort((a,b)=>(!a.company)-(!b.company)||by(c=>c._ck)(a,b)||by(c=>c._nk)(a,b))}
-function head(c){if(st.sort==='added')return day(c.metAt);if(st.sort==='company')return c.company||'（会社名なし）';
+function head(c){if(st.sort==='added')return day(c.metAt);if(st.sort==='company')return c.company||'（所属先なし）';
  const h=(c.nameKana||c.name||'#')[0].normalize('NFKC');return h}
 function row(c){const sub=[c.company,c.title||c.department].filter(Boolean).join(', ');
  const av=c.thumb?`<div class="av" style="background-image:url(${c.thumb})"></div>`:`<div class="av">${esc((c.name||'?')[0])}</div>`;
@@ -81,9 +81,9 @@ function chips(){const r=CARDS.filter(c=>c.needsReview).length;
 function render(){chips();const l=sorted(filtered());
  document.querySelectorAll('.tab').forEach(t=>t.classList.toggle('on',t.dataset.t===st.tab));
  document.querySelectorAll('.tab')[0].textContent=`名刺 ${l.length}`;
- if(st.tab==='g'){const m=new Map();l.forEach(c=>{const k=c.company||'（会社名なし）';if(!m.has(k))m.set(k,[]);m.get(k).push(c)});
-  const g=[...m].sort((a,b)=>(a[0]==='（会社名なし）')-(b[0]==='（会社名なし）')||(a[1][0]._ck<b[1][0]._ck?-1:1));
-  document.querySelectorAll('.tab')[1].textContent=`会社 ${g.length}`;$('#cnt').textContent=`${g.length} 社`;
+ if(st.tab==='g'){const m=new Map();l.forEach(c=>{const k=c.company||'（所属先なし）';if(!m.has(k))m.set(k,[]);m.get(k).push(c)});
+  const g=[...m].sort((a,b)=>(a[0]==='（所属先なし）')-(b[0]==='（所属先なし）')||(a[1][0]._ck<b[1][0]._ck?-1:1));
+  document.querySelectorAll('.tab')[1].textContent=`所属先 ${g.length}`;$('#cnt').textContent=`${g.length} 件`;
   $('#list').innerHTML=g.map(([k,v])=>`<div class="co" data-co="${esc(k)}"><span>${esc(k)}</span><span>${v.length}</span></div>`).join('')||'<div class="empty">見つかりません</div>';return}
  $('#cnt').textContent=`${l.length} 人`;let h='',last=null;
  for(const c of l){const x=head(c);if(x!==last){h+=`<div class="h">${esc(x)}</div>`;last=x}h+=row(c)}
@@ -99,7 +99,7 @@ function open(u){const c=CARDS.find(x=>x.uid===u);if(!c)return;history.pushState
  <div class="s" style="margin-top:8px">${esc([c.company,c.department,c.title].filter(Boolean).join('\n')).replace(/\n/g,'<br>')}</div></div>
  ${f('携帯',c.mobile,tel(c.mobile))}${f('電話',c.phone,tel(c.phone))}${f('FAX',c.fax)}${f('メール',c.email,c.email?'mailto:'+c.email:'')}
  ${f('住所',[c.postalCode?'〒'+c.postalCode:'',c.address].filter(Boolean).join(' '),c.address?'https://maps.google.com/?q='+encodeURIComponent(c.address):'')}
- ${f('URL',c.url,site)}${f('会社',c.company?c.company+' の名刺を見る':'','#')}${f('その他',c.other)}${f('メモ',c.memo)}${f('タグ',(c.tags||'').split('\n').join('、'))}${f('交換日',c.metAt?day(c.metAt):'')}`;
+ ${f('URL',c.url,site)}${f('所属先',c.company?c.company+' の名刺を見る':'','#')}${f('その他',c.other)}${f('メモ',c.memo)}${f('タグ',(c.tags||'').split('\n').join('、'))}${f('交換日',c.metAt?day(c.metAt):'')}`;
  const a=[...$('#d').querySelectorAll('.f a')].find(a=>a.textContent.endsWith('の名刺を見る'));
  if(a)a.onclick=e=>{e.preventDefault();history.back();st.company=c.company;st.tab='c';setTimeout(render,0)};
  $('#d').style.display='block';$('#d').scrollTop=0}

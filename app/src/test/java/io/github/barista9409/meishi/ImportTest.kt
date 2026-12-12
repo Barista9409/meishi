@@ -36,6 +36,12 @@ class ImportTest {
         ), f)
     }
 
+    @Test fun guessesAffiliationColumns() {
+        // このアプリが書き出す CSV の見出し（所属先）も読める
+        val f = ColumnMapper.guess(listOf("氏名", "所属先", "所属先（よみ）", "所属部署"))
+        assertEquals(listOf(Field.NAME, Field.COMPANY, Field.COMPANY_KANA, Field.DEPARTMENT), f)
+    }
+
     @Test fun buildsCardFromRow() {
         val headers = listOf("姓", "名", "会社名", "都道府県", "住所", "名刺交換日", "タグ", "謎の列", "名刺画像")
         val f = ColumnMapper.guess(headers)

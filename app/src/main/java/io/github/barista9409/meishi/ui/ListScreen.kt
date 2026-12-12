@@ -185,7 +185,7 @@ fun ListScreen(
 
             TabRow(selectedTabIndex = tab) {
                 Tab(tab == 0, onClick = { tab = 0 }, text = { Text("名刺 ${cards.size}") })
-                Tab(tab == 1, onClick = { tab = 1 }, text = { Text("会社 ${companies.size}") })
+                Tab(tab == 1, onClick = { tab = 1 }, text = { Text("所属先 ${companies.size}") })
             }
             // 今の並び順（押すと選べる）
             if (tab == 0) {
@@ -262,7 +262,7 @@ private fun dayLabel(t: Long): String = Calendar.getInstance().apply { timeInMil
 private fun headerOf(c: Card, sort: SortOrder): String = when (sort) {
     SortOrder.ADDED -> dayLabel(c.metAt)
     SortOrder.NAME -> Normalizer.indexLabel(c.sortName)
-    SortOrder.COMPANY -> c.company.ifBlank { "（会社名なし）" }
+    SortOrder.COMPANY -> c.company.ifBlank { "（所属先なし）" }
 }
 
 @Composable
@@ -291,7 +291,7 @@ fun CardRow(card: Card, onOpen: (Long) -> Unit) {
     }
 }
 
-/** 「会社, 部署 役職」の1行 */
+/** 「所属先, 部署 役職」の1行 */
 fun affiliation(c: Card): String {
     val post = listOf(c.department, c.title).filter { it.isNotBlank() }.joinToString(" ")
     return listOf(c.company, post).filter { it.isNotBlank() }.joinToString(", ")

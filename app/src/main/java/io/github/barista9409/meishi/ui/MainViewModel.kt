@@ -23,7 +23,7 @@ import kotlinx.coroutines.withContext
 enum class SortOrder(val key: String, val label: String) {
     ADDED("added", "追加した順"),
     NAME("name", "名前順"),
-    COMPANY("company", "会社名順");
+    COMPANY("company", "所属先順");
 
     companion object {
         /** 前の版の並び順（交換日・更新順など）は「追加した順」にする */
@@ -67,10 +67,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         apply(cards, f.copy(company = null), SortOrder.ADDED)
             .groupBy { Normalizer.forSearch(it.company).ifEmpty { "" } }
             .map { (_, list) ->
-                val name = list.first().company.ifBlank { "（会社名なし）" }
+                val name = list.first().company.ifBlank { "（所属先なし）" }
                 CompanyGroup(name, Card.companySortKey(list.first().company, list.firstOrNull { it.companyKana.isNotBlank() }?.companyKana ?: ""), list)
             }
-            .sortedWith(compareBy<CompanyGroup> { it.name == "（会社名なし）" }.thenBy { Normalizer.forSearch(stripCorp(it.sortKey)) })
+            .sortedWith(compareBy<CompanyGroup> { it.name == "（所属先なし）" }.thenBy { Normalizer.forSearch(stripCorp(it.sortKey)) })
     }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     val reviewCount: StateFlow<Int> = all.map { l -> l.count { it.needsReview } }.stateIn(viewModelScope, SharingStarted.Eagerly, 0)
@@ -91,7 +91,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             // 「追加した順」は Wantedly と同じく名刺交換日（取り込んだ名刺は Wantedly に追加した日）の新しい順
             SortOrder.ADDED -> list.sortedWith(compareByDescending<Card> { it.metAt }.thenByDescending { it.createdAt }.thenByDescending { it.id })
             SortOrder.NAME -> list.sortedWith(compareBy<Card> { Normalizer.forSearch(it.sortName).isEmpty() }.thenBy { Normalizer.forSearch(it.sortName) })
-            // 会社名のない名刺は最後
+            // 所属先のない名刺は最後
             SortOrder.COMPANY -> list.sortedWith(compareBy<Card> { it.company.isBlank() }
                 .thenBy { Normalizer.forSearch(stripCorp(it.sortCompany)) }.thenBy { Normalizer.forSearch(it.sortName) })
         }

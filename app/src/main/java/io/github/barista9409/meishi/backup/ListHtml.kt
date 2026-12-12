@@ -16,7 +16,7 @@ import java.io.Writer
 
 /**
  * 名刺一覧（1ファイルの HTML）を作る。パソコンのブラウザでも開ける。
- * 検索・並び替え・会社ごとの一覧・名刺画像の拡大ができ、画像も中に入れる（個人情報そのもの）
+ * 検索・並び替え・所属先ごとの一覧・名刺画像の拡大ができ、画像も中に入れる（個人情報そのもの）
  */
 class ListHtml(private val context: Context, private val repo: CardRepository) {
     private val images = ImageStore(context)

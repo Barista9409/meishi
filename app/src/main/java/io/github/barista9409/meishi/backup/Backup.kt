@@ -123,7 +123,7 @@ class Backup(private val context: Context, private val repo: CardRepository) {
 
     companion object {
         val CSV_HEADERS = listOf(
-            "氏名", "氏名（よみ）", "会社名", "会社名（よみ）", "部署", "役職", "郵便番号", "住所",
+            "氏名", "氏名（よみ）", "所属先", "所属先（よみ）", "部署", "役職", "郵便番号", "住所",
             "電話", "携帯", "FAX", "メール", "URL", "タグ", "メモ", "その他", "名刺交換日", "登録日", "名刺画像（表）", "名刺画像（裏）",
         )
 

@@ -212,7 +212,7 @@ fun DetailScreen(vm: MainViewModel, id: Long, onBack: () -> Unit, onEdit: (Long)
                 }
                 Spacer(Modifier.height(8.dp))
                 InfoRow(Icons.Default.CalendarMonth, "名刺交換日", formatDate(c.metAt), null)
-                InfoRow(Icons.Default.Business, "会社", listOf(c.company, c.companyKana).filter { it.isNotBlank() }.joinToString("\n")) { onCompany(c.company) }
+                InfoRow(Icons.Default.Business, "所属先", listOf(c.company, c.companyKana).filter { it.isNotBlank() }.joinToString("\n")) { onCompany(c.company) }
                 InfoRow(Icons.Default.Person, "部署・役職", listOf(c.department, c.title).filter { it.isNotBlank() }.joinToString("\n"), null)
                 InfoRow(Icons.AutoMirrored.Filled.Notes, "メモ", c.memo.ifBlank { "（なし。右上の鉛筆から書けます）" }, null)
                 InfoRow(Icons.Default.Badge, "その他", c.other, null)

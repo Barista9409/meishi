@@ -255,7 +255,7 @@ fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit, onImport: () -> Unit, 
             ClickRow(
                 if (listPlace == null) "名刺一覧の保存先を選ぶ" else "名刺一覧の保存先を変える",
                 listPlace?.let { "今の保存先 → $it" }
-                    ?: "検索・会社ごとの一覧・名刺画像の拡大ができる1つの HTML（名刺一覧.html）。パソコンでも見られます",
+                    ?: "検索・所属先ごとの一覧・名刺画像の拡大ができる1つの HTML（名刺一覧.html）。パソコンでも見られます",
             ) { pickListTarget.launch("名刺一覧.html") }
             ClickRow(
                 if (backupPlace == null) "データの保存先を選ぶ" else "データの保存先を変える",
