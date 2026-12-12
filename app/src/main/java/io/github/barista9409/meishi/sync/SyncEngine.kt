@@ -156,6 +156,7 @@ class SyncEngine(private val context: Context) {
         }
         // 引いた・消した分の記録はここで残す（コミットに失敗しても、やり直しで二重にしない）
         saveState(state)
+        if (r.pulled + r.deletedLocal > 0) repo.receivedFromSync()
 
         // どの名刺にも使われなくなった画像を GitHub から消す（全部そろったときだけ）
         if (!r.more) {

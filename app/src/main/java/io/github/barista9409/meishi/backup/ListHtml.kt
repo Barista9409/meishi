@@ -23,7 +23,7 @@ class ListHtml(private val context: Context, private val repo: CardRepository) {
 
     /** 決まった保存先のファイルを上書きする。書きかけで壊れないよう、いったん端末の中に作ってから写す */
     suspend fun exportReplacing(uri: Uri): Int {
-        val tmp = File(context.cacheDir, "list-tmp.html")
+        val tmp = File.createTempFile("list-", ".html", context.cacheDir)  // 書き直しが重なってもぶつからないよう毎回別の名前
         try {
             val n = tmp.bufferedWriter().use { write(it) }
             val os = runCatching { context.contentResolver.openOutputStream(uri, "wt") }.getOrNull()

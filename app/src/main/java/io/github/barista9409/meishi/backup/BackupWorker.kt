@@ -48,15 +48,14 @@ class BackupWorker(context: Context, params: WorkerParameters) : CoroutineWorker
         }
 
         /**
-         * 名刺が変わったら、名刺一覧をすぐ書き直す。
-         * 続けて変えたとき（同期で何枚も受け取ったときなど）にまとめるため、最後の変更から 20 秒待つ
+         * 名刺が変わったら、名刺一覧をすぐ書き直す（待たない）。
+         * 書いている途中でまた変わったら、書きかけをやめて最新で書き直す（保存先は書き終えてから入れ替えるので壊れない）
          */
         fun requestListSoon(context: Context) {
             if (Settings(context).listHtmlUri.isEmpty()) return
             WorkManager.getInstance(context).enqueueUniqueWork(LIST_SOON, ExistingWorkPolicy.REPLACE,
                 OneTimeWorkRequestBuilder<BackupWorker>()
-                    .setInputData(androidx.work.workDataOf(LIST_ONLY to true))
-                    .setInitialDelay(20, TimeUnit.SECONDS).build())
+                    .setInputData(androidx.work.workDataOf(LIST_ONLY to true)).build())
         }
 
         /** すぐに1回保存する。成功したら true。結果は設定に残す */

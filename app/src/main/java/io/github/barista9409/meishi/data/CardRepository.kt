@@ -45,13 +45,14 @@ class CardRepository(context: Context) {
         val old = dao.getByUid(card.uid)
         val c = card.copy(id = old?.id ?: 0).withSearchText()
         io.github.barista9409.meishi.contacts.ContactsWorker.requestSoon(appContext)
-        io.github.barista9409.meishi.backup.BackupWorker.requestListSoon(appContext)
         return if (old == null) c.copy(id = dao.insert(c)) else c.also { dao.update(it) }
     }
 
+    /** 同期で名刺を受け取り終えたら、名刺一覧を1回だけ書き直す（1枚ごとにはしない） */
+    fun receivedFromSync() = io.github.barista9409.meishi.backup.BackupWorker.requestListSoon(appContext)
+
     suspend fun deleteFromSync(card: Card) {
         io.github.barista9409.meishi.contacts.ContactsWorker.requestSoon(appContext)
-        io.github.barista9409.meishi.backup.BackupWorker.requestListSoon(appContext)
         dao.delete(card.id)
         images.delete(card.frontImage)
         images.delete(card.backImage)
