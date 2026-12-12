@@ -68,6 +68,7 @@ class SyncEngine(private val context: Context) {
         val queuedImages = mutableSetOf<String>()
         var downloads = DOWNLOADS_PER_ROUND
         var uploads = UPLOADS_PER_ROUND
+        var shrunk = 0
 
         // 受け取る名刺は、まとめて同時に取りに行く（1枚ずつだと数百枚で何分もかかる）
         val needed = uids.filter { uid ->
@@ -117,6 +118,8 @@ class SyncEngine(private val context: Context) {
                         downloads--
                         val tmp = File(repo.images.dir, "$name.part")
                         tmp.writeBytes(gh.blob(sha)); tmp.renameTo(repo.images.file(name))
+                        // 大きすぎる画像は縮めて、GitHub の画像も置き換える（AI などが大きいまま置いたとき）
+                        repo.images.shrinkIfLarge(name)?.let { changes += GitHub.Change("$IMAGES$name", sha = gh.uploadBlob(it)); shrunk++ }
                         return name
                     }
                     val front = image(card.frontImage); val back = image(card.backImage)
@@ -166,7 +169,7 @@ class SyncEngine(private val context: Context) {
 
         if (changes.isNotEmpty()) {
             progress("送っています（名刺 ${r.pushed}）")
-            val msg = "アプリから同期（送った名刺 ${r.pushed}・消した名刺 ${r.deletedRemote}）"
+            val msg = "アプリから同期（送った名刺 ${r.pushed}・消した名刺 ${r.deletedRemote}" + (if (shrunk > 0) "・縮めた画像 $shrunk" else "") + "）"
             gh.commit(head, changes, msg)
             afterCommit.forEach { (k, v) -> if (v == null) state.remove(k) else state[k] = v }
             saveState(state)

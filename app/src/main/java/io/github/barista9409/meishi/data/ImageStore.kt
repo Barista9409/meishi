@@ -15,7 +15,7 @@ class ImageStore(private val context: Context) {
 
     fun file(name: String): File = File(dir, name)
 
-    /** 画像を取り込み、長辺 2000px・JPEG にそろえて保存する。ファイル名を返す */
+    /** 画像を取り込み、長辺 1600px・JPEG にそろえて保存する。ファイル名を返す */
     fun importFrom(uri: Uri): String? = runCatching {
         val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: return null
         saveBytes(bytes)
@@ -23,7 +23,29 @@ class ImageStore(private val context: Context) {
 
     fun importFrom(input: InputStream): String? = runCatching { saveBytes(input.readBytes()) }.getOrNull()
 
-    private fun saveBytes(bytes: ByteArray): String? {
+    /**
+     * 大きすぎる画像（AI などが GitHub に置いたもの）を、同じ名前のまま MAX_SIDE・QUALITY に縮める。
+     * 縮めたら新しい中身を返す（GitHub の画像も置き換えるため）。縮める必要がなければ null
+     */
+    fun shrinkIfLarge(name: String): ByteArray? = runCatching {
+        val f = file(name)
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(f.path, bounds)
+        if (bounds.outWidth <= 0) return null
+        if (maxOf(bounds.outWidth, bounds.outHeight) <= MAX_SIDE && f.length() <= MAX_BYTES) return null
+        val bmp = decodeFitted(f.readBytes()) ?: return null
+        val tmp = File(dir, "$name.part")
+        tmp.outputStream().use { bmp.compress(Bitmap.CompressFormat.JPEG, QUALITY, it) }
+        // 縮めても小さくならないときはそのまま
+        if (tmp.length() >= f.length()) { tmp.delete(); return null }
+        tmp.renameTo(f)
+        f.readBytes()
+    }.getOrNull()
+
+    private fun saveBytes(bytes: ByteArray): String? = decodeFitted(bytes)?.let { save(it) }
+
+    /** 向き（EXIF）を直し、長辺 MAX_SIDE 以内にした画像 */
+    private fun decodeFitted(bytes: ByteArray): Bitmap? {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
         if (bounds.outWidth <= 0) return null
@@ -38,12 +60,15 @@ class ImageStore(private val context: Context) {
         if (rotation != 0) bmp = rotate(bmp, rotation)
         val scale = MAX_SIDE.toFloat() / maxOf(bmp.width, bmp.height)
         if (scale < 1f) bmp = Bitmap.createScaledBitmap(bmp, (bmp.width * scale).toInt(), (bmp.height * scale).toInt(), true)
-        return save(bmp)
+        return bmp
     }
 
+    /** JPEG で保存する。長辺が MAX_SIDE より大きければ縮める（名刺の文字が読める大きさで、容量を抑える） */
     fun save(bmp: Bitmap): String {
         val name = "${java.util.UUID.randomUUID()}.jpg"
-        file(name).outputStream().use { bmp.compress(Bitmap.CompressFormat.JPEG, 90, it) }
+        val scale = MAX_SIDE.toFloat() / maxOf(bmp.width, bmp.height)
+        val out = if (scale < 1f) Bitmap.createScaledBitmap(bmp, (bmp.width * scale).toInt(), (bmp.height * scale).toInt(), true) else bmp
+        file(name).outputStream().use { out.compress(Bitmap.CompressFormat.JPEG, QUALITY, it) }
         return name
     }
 
@@ -63,5 +88,11 @@ class ImageStore(private val context: Context) {
     private fun rotate(bmp: Bitmap, degrees: Int): Bitmap =
         Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, Matrix().apply { postRotate(degrees.toFloat()) }, true)
 
-    companion object { const val MAX_SIDE = 2000 }
+    companion object {
+        /** 長辺 1600px（名刺の幅 91mm で約 450dpi。小さな文字も読める）・画質 85 で、1枚 150KB 前後 */
+        const val MAX_SIDE = 1600
+        const val QUALITY = 85
+        /** これより大きいファイルは、長辺が小さくても画質 85 で保存し直す */
+        const val MAX_BYTES = 400_000L
+    }
 }

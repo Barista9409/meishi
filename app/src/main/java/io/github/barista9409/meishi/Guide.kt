@@ -87,7 +87,7 @@ object Guide {
 
         ## 形
         - `cards/<uid>.json`：名刺1枚＝1ファイル（UTF-8、字下げ2）。ファイル名の uid と中の uid は同じ
-        - `images/<ファイル名>.jpg`：名刺の画像（JPEG。長辺 2000px くらいまで）。名刺の `frontImage`（表）/ `backImage`（裏）にファイル名を書く
+        - `images/<ファイル名>.jpg`：名刺の画像（JPEG。長辺 1600px まで・画質 85 くらい。1枚 150KB 前後）。名刺の `frontImage`（表）/ `backImage`（裏）にファイル名を書く
         - 項目：uid, name（氏名。姓と名の間は半角空白）, nameKana（よみ。ひらがな）, company, companyKana, department, title, postalCode, address, phone, mobile, fax, email, url, other（項目に入らない情報）, memo, tags（改行区切り）, metAt（名刺交換日）, frontImage, backImage, ocrText（読み取った全文。検索用）, needsReview（要確認）, favorite, createdAt, updatedAt
         - 日時はすべてエポックミリ秒。電話番号は数字だけ
 
