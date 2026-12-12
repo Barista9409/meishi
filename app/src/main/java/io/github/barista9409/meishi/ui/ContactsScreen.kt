@@ -1028,8 +1028,12 @@ fun ContactDetailScreen(id: Long, onBack: () -> Unit, onOpenCard: (String) -> Un
                 Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
                     Text("年賀状などの記録", color = c.label, fontSize = 13.sp)
                     bookRecords.forEach { (b, e) ->
-                        val marks = listOfNotNull("刷った".takeIf { e.printed }, "届いた".takeIf { e.got }, "相手が喪中".takeIf { e.mourn }, "刷らない".takeIf { e.skip })
-                        Text(b.title + "：" + marks.joinToString("・").ifEmpty { "まだ" }, color = c.label, fontSize = 16.sp)
+                        // 例：2027年：年賀状（送った・届いた）・家族・喪中
+                        val labels = e.labels.map { l ->
+                            val m = listOfNotNull("送った".takeIf { l in e.sent }, "届いた".takeIf { l in e.got })
+                            if (m.isEmpty()) l else "$l（${m.joinToString("・")}）"
+                        }
+                        Text(b.title + "：" + labels.joinToString("・").ifEmpty { "ラベルなし" }, color = c.label, fontSize = 16.sp)
                     }
                 }
             }
