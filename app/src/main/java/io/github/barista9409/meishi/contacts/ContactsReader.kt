@@ -4,6 +4,7 @@ import android.content.Context
 import android.provider.ContactsContract
 import android.provider.ContactsContract.CommonDataKinds.Email
 import android.provider.ContactsContract.CommonDataKinds.Event
+import android.provider.ContactsContract.CommonDataKinds.GroupMembership
 import android.provider.ContactsContract.CommonDataKinds.Note
 import android.provider.ContactsContract.CommonDataKinds.Organization
 import android.provider.ContactsContract.CommonDataKinds.Phone
@@ -47,6 +48,8 @@ class ContactsReader(private val context: Context) {
         val photo: String?,
         val starred: Boolean,
         val accounts: List<Account>,
+        /** ラベル（Google の連絡先のラベル） */
+        val labels: List<String>,
         val company: String,
         val phone: String,
         val email: String,
@@ -82,9 +85,11 @@ class ContactsReader(private val context: Context) {
         // 所属先・最初の電話・最初のメール・名刺の印・よみ
         val company = mutableMapOf<Long, String>(); val phone = mutableMapOf<Long, String>(); val email = mutableMapOf<Long, String>()
         val card = mutableMapOf<Long, String>(); val extra = mutableMapOf<Long, StringBuilder>()
+        val labelTitles = Labels(context).titles(); val labels = mutableMapOf<Long, MutableSet<String>>()
         cr.query(Data.CONTENT_URI, arrayOf(Data.CONTACT_ID, Data.MIMETYPE, Data.DATA1, Data.DATA9),
-            "${Data.MIMETYPE} IN (?,?,?,?,?) AND $NOT_EXCLUDED",
-            arrayOf(Organization.CONTENT_ITEM_TYPE, Phone.CONTENT_ITEM_TYPE, Email.CONTENT_ITEM_TYPE, Note.CONTENT_ITEM_TYPE, StructuredName.CONTENT_ITEM_TYPE), null)?.use { c ->
+            "${Data.MIMETYPE} IN (?,?,?,?,?,?) AND $NOT_EXCLUDED",
+            arrayOf(Organization.CONTENT_ITEM_TYPE, Phone.CONTENT_ITEM_TYPE, Email.CONTENT_ITEM_TYPE, Note.CONTENT_ITEM_TYPE, StructuredName.CONTENT_ITEM_TYPE,
+                GroupMembership.CONTENT_ITEM_TYPE), null)?.use { c ->
             while (c.moveToNext()) {
                 val id = c.getLong(0); val v = c.getString(2).orEmpty()
                 val sb = extra.getOrPut(id) { StringBuilder() }
@@ -95,6 +100,8 @@ class ContactsReader(private val context: Context) {
                     Note.CONTENT_ITEM_TYPE -> MARK.find(v)?.let { card[id] = it.groupValues[1] }
                     // DATA9 = よみ（姓）。よみでも探せるように
                     StructuredName.CONTENT_ITEM_TYPE -> sb.append(' ').append(c.getString(3).orEmpty())
+                    // DATA1 = ラベルの ID
+                    GroupMembership.CONTENT_ITEM_TYPE -> v.toLongOrNull()?.let { labelTitles[it] }?.let { labels.getOrPut(id) { sortedSetOf() } += it; sb.append(' ').append(it) }
                 }
             }
         }
@@ -109,7 +116,7 @@ class ContactsReader(private val context: Context) {
                 out += Person(
                     id = id, lookupKey = c.getString(1).orEmpty(), name = name, sortKey = c.getString(3).orEmpty().ifEmpty { name },
                     photo = c.getString(4), starred = c.getInt(5) == 1,
-                    accounts = accounts[id]?.toList().orEmpty(),
+                    accounts = accounts[id]?.toList().orEmpty(), labels = labels[id]?.toList().orEmpty(),
                     company = company[id].orEmpty(), phone = phone[id].orEmpty(), email = email[id].orEmpty(), cardUid = card[id],
                     search = Normalizer.forSearch("$name ${c.getString(3).orEmpty()} ${extra[id] ?: ""}"),
                 )
@@ -145,7 +152,7 @@ class ContactsReader(private val context: Context) {
                 }
                 StructuredName.CONTENT_ITEM_TYPE -> if (kana.isEmpty()) kana = listOf(s(StructuredName.PHONETIC_FAMILY_NAME), s(StructuredName.PHONETIC_GIVEN_NAME)).filter { it.isNotBlank() }.joinToString(" ")
                 Organization.CONTENT_ITEM_TYPE -> { if (department.isEmpty()) department = s(Organization.DEPARTMENT); if (title.isEmpty()) title = s(Organization.TITLE) }
-                Note.CONTENT_ITEM_TYPE -> s(Note.NOTE).replace(MARK, "").trim().takeIf { it.isNotBlank() && !it.startsWith("「名刺と連絡先」アプリから") && !it.startsWith("名刺管理アプリから") }?.let { note = it }
+                Note.CONTENT_ITEM_TYPE -> s(Note.NOTE).replace(MARK, "").trim().takeIf { it.isNotBlank() && !it.startsWith("「名刺と連絡先」アプリから") && !it.startsWith("「Contacts」アプリの名刺から") && !it.startsWith("名刺管理アプリから") }?.let { note = it }
             }
         }
         return Detail(person, kana, department, title, phones, emails, addresses, websites, events, note)

@@ -240,7 +240,7 @@ fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit, onImport: () -> Unit, 
     val contactsPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { res ->
         contactsAllowed = res.values.all { it }
         if (contactsAllowed) { contactsNow(); io.github.barista9409.meishi.sync.SyncWorker.runNow(ctx) }
-        else dialog = "連絡先の許可がないため入れられません。端末の設定の「アプリ → 名刺と連絡先 → 権限」で「連絡先」を許可してください"
+        else dialog = "連絡先の許可がないため入れられません。端末の設定の「アプリ → Contacts → 権限」で「連絡先」を許可してください"
     }
     val chooseAccount = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
         val name = r.data?.getStringExtra(android.accounts.AccountManager.KEY_ACCOUNT_NAME)

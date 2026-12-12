@@ -141,7 +141,7 @@ class DeviceContacts(private val context: Context) {
     }
 
     /** 読むだけのアカウントの種類（連絡先を GitHub に出さず、書き込みもしない） */
-    private fun readOnlyTypes(): Set<String> = ContentResolver.getSyncAdapterTypes()
+    fun readOnlyTypes(): Set<String> = ContentResolver.getSyncAdapterTypes()
         .filter { it.authority == ContactsContract.AUTHORITY && !it.supportsUploading() }.map { it.accountType }
         .filter { !isLocal(it, null) }.toSet()
 
@@ -223,7 +223,7 @@ class DeviceContacts(private val context: Context) {
     )?.use { if (it.moveToFirst()) it.getLong(0) else null }
 
     /** ラベルの ID。なければ作る */
-    private fun group(acc: Acc, title: String): Long {
+    fun group(acc: Acc, title: String): Long {
         val sel = StringBuilder("${Groups.TITLE} = ? AND ${Groups.DELETED} = 0 AND ")
         val args = mutableListOf(title)
         if (acc.type == null) sel.append("${Groups.ACCOUNT_TYPE} IS NULL") else { sel.append("${Groups.ACCOUNT_TYPE} = ? AND ${Groups.ACCOUNT_NAME} = ?"); args += acc.type; args += acc.name.orEmpty() }

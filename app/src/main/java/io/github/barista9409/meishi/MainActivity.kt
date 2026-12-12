@@ -189,7 +189,7 @@ class MainActivity : FragmentActivity() {
             override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) { locked = false }
         })
         val info = BiometricPrompt.PromptInfo.Builder()
-            .setTitle("名刺と連絡先のロック解除")
+            .setTitle("Contacts のロック解除")
             .setAllowedAuthenticators(Authenticators.BIOMETRIC_WEAK or Authenticators.DEVICE_CREDENTIAL)
             .build()
         runCatching { prompt.authenticate(info) }.onFailure { locked = false }

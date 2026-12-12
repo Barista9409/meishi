@@ -83,6 +83,6 @@ private fun share(ctx: Context) {
 }
 
 private fun copy(ctx: Context, text: String, done: String) {
-    (ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("名刺と連絡先", text))
+    (ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("Contacts", text))
     Toast.makeText(ctx, done, Toast.LENGTH_SHORT).show()
 }

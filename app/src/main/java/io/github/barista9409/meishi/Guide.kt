@@ -11,7 +11,7 @@ object Guide {
     const val PAGE_URL = "https://github.com/Barista9409/meishi#readme"
 
     val SHARE_TEXT = """
-        名刺と連絡先（Android アプリ）
+        Contacts（名刺と連絡先の Android アプリ）
         名刺を撮るだけで文字を読み取って登録できます。端末の連絡先も、アカウントを切り替えて探せます。データと画像は端末の中だけに保存します。Wantedly People からの移行、GitHub の非公開リポジトリとの同期（Claude・ChatGPT に名刺の登録や整理を頼める）にも対応しています。
 
         ダウンロード：$APK_URL
