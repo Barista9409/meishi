@@ -23,6 +23,7 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.Contacts
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MoveToInbox
 import androidx.compose.material.icons.filled.NewReleases
@@ -261,10 +262,10 @@ fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit, onImport: () -> Unit, 
     var page by rememberSaveable { mutableStateOf<String?>(null) }
     BackHandler(enabled = page != null) { page = null }
     val pageTitle = when (page) {
-        "sync" -> "GitHub で同期・AI"
-        "backup" -> "バックアップ・書き出し"
-        "contacts" -> "Google の連絡先"
-        "import" -> "取り込み・Wantedly People"
+        "sync" -> "GitHub と AI"
+        "backup" -> "バックアップ"
+        "contacts" -> "名刺を連絡先に入れる"
+        "import" -> "取り込み"
         "security" -> "セキュリティ"
         "update" -> "アップデート"
         "about" -> "このアプリについて"
@@ -290,29 +291,32 @@ fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit, onImport: () -> Unit, 
                     NavRow(Icons.Default.NewReleases, "新しい版 ${info.versionName} があります", "押すとアップデートの画面を開きます", highlight = true) { page = "update" }
                     HorizontalDivider()
                 }
+                Group("名刺")
                 NavRow(
-                    Icons.Default.Sync, "GitHub で同期・AI",
-                    if (syncRepo.isEmpty()) "未設定。設定すると Claude・ChatGPT に名刺の登録や整理を頼めます"
+                    Icons.Default.Contacts, "名刺を連絡先に入れる",
+                    if (contactsAccount.isEmpty()) "名刺ごとにオンにした人を Google の連絡先へ（最初は全部オフ）" else "$contactsAccount に $contactsCount 人",
+                ) { page = "contacts" }
+                NavRow(Icons.Default.MoveToInbox, "取り込み", "Wantedly People・CSV・vCard から。Wantedly のデータの削除も") { page = "import" }
+                Group("データと AI")
+                NavRow(
+                    Icons.Default.Sync, "GitHub と AI",
+                    if (syncRepo.isEmpty()) "未設定。設定すると Claude・ChatGPT に登録や整理を頼めます"
                     else listOfNotNull("同期先 $syncRepo", syncStatus ?: syncResult.ifEmpty { null }).joinToString("\n"),
                 ) { page = "sync" }
                 NavRow(
-                    Icons.Default.CloudUpload, "バックアップ・書き出し",
-                    if (backupPlace == null && listPlace == null) "毎日の保存先が未設定。Google ドライブに名刺一覧とデータを保存できます"
+                    Icons.Default.CloudUpload, "バックアップ",
+                    if (backupPlace == null && listPlace == null) "未設定。Google ドライブに毎日保存できます"
                     else backupResult.ifEmpty { "Google ドライブなどへ毎日保存" },
                 ) { page = "backup" }
-                NavRow(
-                    Icons.Default.Contacts, "Google の連絡先",
-                    if (contactsAccount.isEmpty()) "名刺ごとにオンにすると、Google の連絡先に入れられます（最初は全部オフ）"
-                    else "$contactsAccount に $contactsCount 人",
-                ) { page = "contacts" }
-                NavRow(Icons.Default.MoveToInbox, "取り込み・Wantedly People", "Wantedly People・CSV・vCard から取り込む、Wantedly のデータを削除する") { page = "import" }
+                NavRow(Icons.Default.History, "最近の変更", "AI から受け取った変更と、消した連絡先。30日は戻せます", onClick = onChanges)
+                Group("アプリ")
                 NavRow(Icons.Default.Lock, "セキュリティ", "開くときのロック：${onOff(appLock)}　スクリーンショットの禁止：${onOff(noScreenshot)}") { page = "security" }
                 NavRow(Icons.Default.SystemUpdate, "アップデート", "今の版 ${updater.currentVersionName}　毎日の確認：${onOff(autoCheck)}") { page = "update" }
-                NavRow(Icons.Default.Info, "このアプリについて", "人に教える・AI と使う手引き・使っているライブラリ") { page = "about" }
+                NavRow(Icons.Default.Info, "このアプリについて", "人に教える・データの扱い・使っているライブラリ") { page = "about" }
             }
 
             "sync" -> {
-                Note("名刺のデータと画像を、あなたの GitHub の非公開リポジトリと同期します。同期しておくと、Claude や ChatGPT に名刺の写真から登録してもらったり、データを整理してもらったりできます")
+                Note("名刺と連絡先を、あなたの GitHub の非公開リポジトリと同期します。Claude・ChatGPT に登録や整理を頼めるようになります")
                 Section("同期")
                 ClickRow(
                     if (syncRepo.isEmpty()) "同期の設定" else "同期先 → $syncRepo",
@@ -326,8 +330,8 @@ fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit, onImport: () -> Unit, 
                 }
                 Section("連絡先")
                 SwitchRow(
-                    "全アカウントの連絡先も同期する",
-                    "端末の連絡先（Google アカウントごと・端末）を contacts/ に置きます。AI が直した・足した・消した連絡先は端末にも入ります（通話の記録と SMS は送りません）",
+                    "連絡先も同期する",
+                    "AI が直した連絡先は端末にも入ります（写真・通話の記録・SMS は送りません）",
                     syncContacts,
                 ) { syncContacts = it; sync.syncContacts = it; if (it) io.github.barista9409.meishi.sync.SyncWorker.runNow(ctx) }
                 if (syncContacts && !contactsAllowed) {
@@ -340,68 +344,60 @@ fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit, onImport: () -> Unit, 
                     LaunchedEffect(accountVersion) {
                         accountRows = withContext(Dispatchers.IO) { runCatching { io.github.barista9409.meishi.contacts.ContactsRepoSync(ctx).accountList() }.getOrDefault(emptyList()) }
                     }
-                    if (accountRows.isNotEmpty()) Note("同期するアカウント。オフにすると、そのアカウントの連絡先を GitHub から消します（端末の連絡先は消えません）")
+                    if (accountRows.isNotEmpty()) Note("同期するアカウント（オフにすると GitHub から消します。端末の連絡先は消えません）")
                     accountRows.forEach { (acc, n) ->
                         val on = sync.accountOn(acc.folder, acc.isApp)
                         SwitchRow(
                             "${acc.label}（$n 人）",
                             when {
-                                acc.isApp -> "アプリが自動で作る連絡先（GitHub のフォルダ：${acc.folder}）"
-                                acc.folder == io.github.barista9409.meishi.contacts.DeviceContacts.DEVICE -> "この端末だけの連絡先（フォルダ：${acc.folder}）"
-                                else -> "Google アカウント（フォルダ：${acc.folder}）"
+                                acc.isApp -> "アプリが自動で作る連絡先"
+                                acc.folder == io.github.barista9409.meishi.contacts.DeviceContacts.DEVICE -> "この端末だけの連絡先"
+                                else -> "Google アカウント"
                             },
                             on,
                         ) { sync.setAccountOn(acc.folder, it); accountVersion++; io.github.barista9409.meishi.sync.SyncWorker.runNow(ctx) }
                     }
                 }
-                ClickRow("最近の変更", "GitHub（AI など）から受け取って入れた名刺と連絡先の変更。30日のあいだは元に戻せます", onChanges)
                 Section("AI")
-                ClickRow("AI と使う（Claude・ChatGPT）", "名刺の写真から登録・読み取りの直し・整理を AI に頼む手引き") { onGuide(true) }
+                ClickRow("AI と使う手引き", "Claude・ChatGPT に名刺の登録や整理を頼む方法") { onGuide(true) }
             }
 
             "backup" -> {
                 Section("Google ドライブなどへ毎日保存")
-                Note(
-                    "Google ドライブに「名刺」フォルダを作り、その中に「データ」フォルダを作っておくと分かりやすいです。" +
-                        "名刺一覧は「名刺」フォルダに、データは「データ」フォルダに保存してください。保存の画面では左上のメニューから「ドライブ」を選びます（フォルダは保存の画面のメニューからも作れます）",
-                )
+                Note("おすすめ：ドライブに「名刺」フォルダとその中に「データ」フォルダを作り、名刺一覧は「名刺」に、データは「データ」に保存します（保存の画面の左上のメニューから「ドライブ」）")
                 ClickRow(
                     if (listPlace == null) "名刺一覧の保存先を選ぶ" else "名刺一覧の保存先を変える",
                     listPlace?.let { "今の保存先 → $it" }
-                        ?: "検索・所属先ごとの一覧・名刺画像の拡大ができる1つの HTML（名刺一覧.html）。パソコンでも見られます",
+                        ?: "パソコンでも見られる1つの HTML（名刺一覧.html）",
                 ) { pickListTarget.launch("名刺一覧.html") }
                 ClickRow(
                     if (backupPlace == null) "データの保存先を選ぶ" else "データの保存先を変える",
                     backupPlace?.let { "今の保存先 → $it" }
-                        ?: "復元に使う、名刺のデータと画像をまとめたファイル（meishi-backup.zip）",
+                        ?: "復元に使う zip（meishi-backup.zip）",
                 ) { pickBackupTarget.launch("meishi-backup.zip") }
                 if (backupPlace != null || listPlace != null) {
-                    SwitchRow("毎日自動で保存する", "1日1回、同じファイルに上書きします。電池が少ないときは待ちます。名刺一覧は、名刺を変えるとすぐ書き直します", backupDaily) {
+                    SwitchRow("毎日自動で保存する", "1日1回上書き。名刺一覧は名刺を変えるとすぐ書き直します", backupDaily) {
                         backupDaily = it; settings.autoBackupDaily = it; io.github.barista9409.meishi.backup.BackupWorker.schedule(ctx)
                     }
-                    SwitchRow("全アカウントの連絡先も入れる", "名刺一覧に「連絡先」タブを足し、データ（zip）にアカウントごとの vCard を入れます（連絡先の許可があるときだけ。写真は入れません）", backupContacts) {
+                    SwitchRow("全アカウントの連絡先も入れる", "名刺一覧に「連絡先」タブ、データにアカウントごとの vCard（写真は入れません）", backupContacts) {
                         backupContacts = it; settings.backupContacts = it
                         if (it && !contactsAllowed) contactsPermission.launch(io.github.barista9409.meishi.contacts.ContactsSync.PERMISSIONS)
                     }
                     ClickRow("今すぐ保存", backupResult.ifEmpty { null }) { backupNow() }
                 }
                 if (listPlace != null) {
-                    Note(
-                        "パソコンで見るとき：ドライブの画面では HTML をそのまま開けないので、名刺一覧.html をダウンロードしてブラウザで開きます（パソコン版ドライブを入れていれば、そのフォルダからダブルクリックで開けます）。" +
-                            "名刺の情報と画像（入れる設定なら連絡先も）がすべて入っているので、人に共有しないでください",
-                    )
+                    Note("パソコンでは、名刺一覧.html をダウンロードしてブラウザで開きます。個人情報がすべて入っているので、人に共有しないでください")
                 }
 
                 Section("手動で保存・戻す（機種変更など）")
-                ClickRow("バックアップを保存", "画像つき zip。機種変更のときはこれを新しい端末で復元します") { exportZip.launch("meishi-backup-$today.zip") }
-                ClickRow("バックアップから復元", "このアプリで保存したバックアップ（zip）。足りない名刺と画像を戻します") { restore.launch(arrayOf("application/zip", "application/octet-stream", "*/*")) }
+                ClickRow("バックアップを保存", "画像つき zip。新しい端末で復元します") { exportZip.launch("meishi-backup-$today.zip") }
+                ClickRow("バックアップから復元", "足りない名刺と画像を戻します") { restore.launch(arrayOf("application/zip", "application/octet-stream", "*/*")) }
                 ClickRow("CSV で書き出す", "画像は含みません（Excel で開けます）") { exportCsv.launch("meishi-$today.csv") }
 
                 Section("Android の標準バックアップ")
                 ClickRow(
                     "端末のバックアップの設定を開く",
-                    "名刺の文字の情報と設定を、Google アカウントへ自動で控えます（画像は大きすぎるため入りません。画像は上の保存で控えます）。" +
-                        "機種変更でデータを移すときは画像も移ります。端末の設定の「Google → バックアップ」でオンにしてください",
+                    "名刺の文字と設定を Google アカウントへ控えます（画像は上の保存で）。端末の設定の「Google → バックアップ」でオン",
                 ) {
                     val tries = listOf(android.content.Intent("android.settings.BACKUP_AND_RESET_SETTINGS"), android.content.Intent(android.provider.Settings.ACTION_PRIVACY_SETTINGS), android.content.Intent(android.provider.Settings.ACTION_SETTINGS))
                     tries.firstOrNull { runCatching { ctx.startActivity(it) }.isSuccess }
@@ -410,32 +406,29 @@ fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit, onImport: () -> Unit, 
 
             "contacts" -> {
                 Note(
-                    "名刺の詳細の「Google の連絡先に入れる」をオンにした人だけ、選んだ Google アカウントの連絡先に入れます（最初は全部オフ）。" +
-                        "入れるのは名前・所属先・部署・役職・電話・メール・住所・URL だけで、メモ・タグ・画像は入れません。" +
-                        "名刺を直すと連絡先も直り、オフにするか名刺を消すと連絡先から消えます。連絡先アプリで直しても名刺には戻らないので、直すときはこのアプリで直してください",
+                    "名刺の一覧の右端か名刺の詳細でオンにした人だけ、Google の連絡先に入れます（最初は全部オフ。名前・所属先・連絡先だけで、メモ・タグ・画像は入れません）。" +
+                        "名刺を直すと連絡先も直ります。直すときは名刺のほうを直してください" +
+                        (if (contactsAccount.isNotEmpty()) "。今 $contactsCount 人。入れる先は名刺の詳細で名刺ごとにも変えられます" else ""),
                 )
                 ClickRow(
                     if (contactsAccount.isEmpty()) "入れる Google アカウントを選ぶ" else "入れる Google アカウント → $contactsAccount",
-                    if (contactsAccount.isEmpty()) "最初に名刺をオンにしたときにも聞きます" else "変えると、前のアカウントから はずして入れ直します",
+                    if (contactsAccount.isEmpty()) "最初に名刺をオンにしたときにも聞きます" else "変えると入れ直します",
                 ) { chooseAccount.launch(io.github.barista9409.meishi.contacts.chooseGoogleAccountIntent()) }
                 if (contactsAccount.isNotEmpty()) {
                     if (!contactsAllowed) {
                         ClickRow("連絡先の許可をもらう", "許可がないと連絡先に入れられません") { contactsPermission.launch(io.github.barista9409.meishi.contacts.ContactsSync.PERMISSIONS) }
                     }
-                    ClickRow("連絡先に入れている人：$contactsCount 人", "名刺の一覧の「連絡先」で絞り込めます", ) {}
                     ClickRow("今すぐ連絡先を合わせる", contactsResult.ifEmpty { "名刺を変えると数秒あとに自動で合わせます" }) { contactsNow() }
-                    ClickRow("名刺ごとの入れる先", "名刺の詳細で、名刺ごとに別のアカウントを選べます（選ばなければこのアカウント）") {}
-                    if (contactsCount > 0) ClickRow("すべての名刺をオフにする", "このアプリが入れた連絡先を全部はずします（名刺は消えません）") { confirmUnlinkAll = true }
+                    if (contactsCount > 0) ClickRow("すべての名刺をオフにする", "入れた連絡先を全部はずします（名刺は消えません）") { confirmUnlinkAll = true }
                 }
             }
 
             "import" -> {
                 Section("Wantedly People")
-                ClickRow("Wantedly People から取り込む", "アプリの中で Wantedly にログインし、全員の情報と名刺の画像を取り込みます（何度でも。足りない人だけ足します）", onWantedly)
+                ClickRow("Wantedly People から取り込む", "ログインして、全員の情報と名刺の画像を取り込みます（何度でも。足りない人だけ）", onWantedly)
                 ClickRow("Wantedly People のデータを削除", "このアプリに取り込み済みの人を Wantedly のつながりから消します", onWantedlyDelete)
                 Section("ファイルから")
-                ClickRow("ほかのサービスから取り込む", "Wantedly People などの CSV、vCard（.vcf）、CSV と画像の zip", onImport)
-                ClickRow("バックアップから復元", "このアプリで保存したバックアップ（zip）") { restore.launch(arrayOf("application/zip", "application/octet-stream", "*/*")) }
+                ClickRow("ファイルから取り込む", "CSV・vCard（.vcf）・CSV と画像の zip。このアプリのバックアップの復元は「バックアップ」から", onImport)
             }
 
             "security" -> {
@@ -470,11 +463,10 @@ fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit, onImport: () -> Unit, 
 
             "about" -> {
                 Note(
-                    "名刺のデータと画像は、この端末のアプリ専用の場所に保存します。文字の読み取りも端末の中で行います。" +
-                        "外へ出すのは、設定したときの GitHub の同期・自動バックアップ・Android の標準バックアップ（文字の情報だけ）です。",
+                    "名刺のデータと画像は端末の中に保存し、文字の読み取りも端末の中で行います。" +
+                        "外へ出すのは、設定したときの GitHub の同期・バックアップ・Google の連絡先への追加だけです。",
                 )
                 ClickRow("このアプリを人に教える", "ダウンロードのリンクと説明を表示・共有します（名刺のデータは送りません）") { onGuide(false) }
-                ClickRow("AI と使う（Claude・ChatGPT）", "使い方の手引き") { onGuide(true) }
                 ClickRow("使っているライブラリ", null) { dialog = LICENSES }
             }
             }
@@ -562,6 +554,12 @@ fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit, onImport: () -> Unit, 
         )
         else -> AlertDialog(onDismissRequest = { dialog = null }, text = { Text(d) }, confirmButton = { TextButton(onClick = { dialog = null }) { Text("OK") } })
     }
+}
+
+/** 目次の見出し（線なし） */
+@Composable
+private fun Group(title: String) {
+    Text(title, Modifier.padding(16.dp, 16.dp, 16.dp, 2.dp), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
 }
 
 @Composable

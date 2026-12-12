@@ -41,7 +41,7 @@ object Guide {
         Part("準備（はじめに1回）", """
             1. GitHub に非公開（Private）のリポジトリを作る（例：meishi-data）
             2. GitHub の Settings → Developer settings → Personal access tokens → Fine-grained tokens で鍵を作る。リポジトリはそれだけを選び、Contents を Read and write にする
-            3. このアプリの設定 →「GitHub で同期」に、リポジトリ（持ち主/名前）と鍵を入れて「保存して同期」
+            3. このアプリの設定 →「GitHub と AI」に、リポジトリ（持ち主/名前）と鍵を入れて「保存して同期」
             4. アプリが名刺（cards/）と画像（images/）を送り、AI 向けの仕様書（仕様.md）と入口（CLAUDE.md と AGENTS.md）も置きます。仕様書はアプリを更新すると最新になります
             鍵はアプリにだけ入れてください。AI のチャットには貼らないでください。
         """.trimIndent()),
