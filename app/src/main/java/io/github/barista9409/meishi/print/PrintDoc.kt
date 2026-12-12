@@ -19,8 +19,8 @@ object PrintDoc {
     private const val PT = 72f / 25.4f
 
     /** はがき1枚1ページの PDF を書く */
-    fun write(context: Context, list: List<Atena>, sender: Sender, offsetX: Float, offsetY: Float, out: OutputStream) {
-        val tf = Postcard.typeface(context)
+    fun write(context: Context, list: List<Atena>, sender: Sender, offsetX: Float, offsetY: Float, out: OutputStream, font: String = "serif") {
+        val tf = Postcard.typeface(context, font)
         val doc = PdfDocument()
         try {
             list.forEachIndexed { i, a ->
@@ -33,7 +33,7 @@ object PrintDoc {
     }
 
     /** 印刷の画面を開く（用紙ははがきを選んでおく） */
-    fun print(context: Context, list: List<Atena>, sender: Sender, offsetX: Float, offsetY: Float, title: String) {
+    fun print(context: Context, list: List<Atena>, sender: Sender, offsetX: Float, offsetY: Float, title: String, font: String = "serif") {
         val pm = context.getSystemService(Context.PRINT_SERVICE) as PrintManager
         val attrs = PrintAttributes.Builder().setMediaSize(PrintAttributes.MediaSize.JPN_HAGAKI)
             .setMinMargins(PrintAttributes.Margins.NO_MARGINS).setColorMode(PrintAttributes.COLOR_MODE_MONOCHROME).build()
@@ -44,7 +44,7 @@ object PrintDoc {
             }
 
             override fun onWrite(pages: Array<out PageRange>, dest: ParcelFileDescriptor, cancel: CancellationSignal, cb: WriteResultCallback) {
-                runCatching { FileOutputStream(dest.fileDescriptor).use { write(context, list, sender, offsetX, offsetY, it) } }
+                runCatching { FileOutputStream(dest.fileDescriptor).use { write(context, list, sender, offsetX, offsetY, it, font) } }
                     .onSuccess { cb.onWriteFinished(arrayOf(PageRange.ALL_PAGES)) }
                     .onFailure { cb.onWriteFailed(it.message) }
             }

@@ -14,6 +14,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -162,6 +163,7 @@ private fun AtenaDialog(a: Atena, f: Atena.Fix?, onDismiss: () -> Unit, onDone: 
     var postal by remember { mutableStateOf(now.postal) }
     var l1 by remember { mutableStateOf(now.address.getOrElse(0) { "" }) }
     var l2 by remember { mutableStateOf(now.address.getOrElse(1) { "" }) }
+    var org by remember { mutableStateOf(now.showOrg) }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(listOf(a.family, a.given).filter { it.isNotBlank() }.joinToString(" ")) },
@@ -170,6 +172,13 @@ private fun AtenaDialog(a: Atena, f: Atena.Fix?, onDismiss: () -> Unit, onDone: 
                 Text("敬称", style = MaterialTheme.typography.labelLarge)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     listOf("様", "御中", "殿", "先生", "御一同様", "御家族様").forEach { h -> FilterChip(hon == h, onClick = { hon = h }, label = { Text(h) }) }
+                }
+                if (a.company.isNotBlank() || a.department.isNotBlank()) Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("所属先を宛名に入れる")
+                        Text(listOf(a.company, a.department).filter { it.isNotBlank() }.joinToString(" "), fontSize = 12.sp)
+                    }
+                    Switch(org, { org = it })
                 }
                 OutlinedTextField(joint, { joint = it }, Modifier.fillMaxWidth(), label = { Text("連名（名だけ。「、」で区切る）") },
                     supportingText = { Text("例：花子、一郎。姓が違う人は「見本 花子」") })
@@ -188,6 +197,7 @@ private fun AtenaDialog(a: Atena, f: Atena.Fix?, onDismiss: () -> Unit, onDone: 
                     postal = postal.trim().takeIf { it != a.postal },
                     address = addr.takeIf { it != a.address },
                     skip = f?.skip ?: false,
+                    showOrg = org.takeIf { it != a.showOrg },
                 ))
             }) { Text("決める") }
         },
@@ -250,14 +260,33 @@ private fun PreviewPane(list: List<Atena>, store: PrintStore, title: String, c: 
     var ox by remember { mutableFloatStateOf(store.offsetX) }
     var oy by remember { mutableFloatStateOf(store.offsetY) }
     val sender = remember { store.sender }
+    var font by remember { mutableStateOf(store.font) }
+    var fonts by remember { mutableStateOf(Postcard.fonts(ctx)) }
+    // フォントを足す（本人が持っている .ttf / .otf。アプリの中に写す）
+    val addFont = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) scope.launch {
+            val id = withContext(Dispatchers.IO) {
+                runCatching {
+                    val name = ctx.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null } ?: "font.ttf"
+                    val dir = java.io.File(ctx.filesDir, "fonts").apply { mkdirs() }
+                    val f = java.io.File(dir, name.replace(Regex("[/\\\\]"), "_"))
+                    ctx.contentResolver.openInputStream(uri)!!.use { i -> f.outputStream().use { i.copyTo(it) } }
+                    android.graphics.Typeface.createFromFile(f)   // 読めないファイルならここで失敗
+                    "file:${f.name}"
+                }.getOrNull()
+            }
+            if (id == null) Toast.makeText(ctx, "フォントを読めませんでした（.ttf か .otf を選んでください）", Toast.LENGTH_LONG).show()
+            else { fonts = Postcard.fonts(ctx); font = id; store.font = id }
+        }
+    }
     val pager = rememberPagerState { list.size }
     val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { uri ->
         if (uri != null) scope.launch {
-            val ok = withContext(Dispatchers.IO) { runCatching { ctx.contentResolver.openOutputStream(uri)!!.use { PrintDoc.write(ctx, list, sender, ox, oy, it) } }.isSuccess }
+            val ok = withContext(Dispatchers.IO) { runCatching { ctx.contentResolver.openOutputStream(uri)!!.use { PrintDoc.write(ctx, list, sender, ox, oy, it, font) } }.isSuccess }
             Toast.makeText(ctx, if (ok) "PDF を保存しました（${list.size}枚）" else "PDF を保存できませんでした", Toast.LENGTH_SHORT).show()
         }
     }
-    Column(Modifier.fillMaxSize().background(c.grouped)) {
+    Column(Modifier.fillMaxSize().background(c.grouped).statusBarsPadding()) {
         Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
             TextButton(onClick = onBack) { Text("< 戻る") }
             Text("見本 ${pager.currentPage + 1} / ${list.size}", Modifier.weight(1f), textAlign = TextAlign.Center, color = c.label, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
@@ -265,11 +294,19 @@ private fun PreviewPane(list: List<Atena>, store: PrintStore, title: String, c: 
         }
         HorizontalPager(pager, Modifier.weight(1f).fillMaxWidth()) { i ->
             val a = list[i]
-            var bmp by remember(a, ox, oy) { mutableStateOf<android.graphics.Bitmap?>(null) }
-            LaunchedEffect(a, ox, oy) { bmp = withContext(Dispatchers.Default) { Postcard.preview(ctx, a, sender, 800, ox, oy) } }
+            var bmp by remember(a, ox, oy, font) { mutableStateOf<android.graphics.Bitmap?>(null) }
+            LaunchedEffect(a, ox, oy, font) { bmp = withContext(Dispatchers.Default) { Postcard.preview(ctx, a, sender, 800, ox, oy, font) } }
             Box(Modifier.fillMaxSize().padding(16.dp), contentAlignment = Alignment.Center) {
                 bmp?.let { Image(it.asImageBitmap(), "はがきの見本", Modifier.fillMaxHeight().aspectRatio(Postcard.W / Postcard.H).border(0.5.dp, c.line)) }
             }
+        }
+        // フォント
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            Text("フォント", color = c.label, fontSize = 15.sp)
+            fonts.forEach { (id, name) -> FilterChip(font == id, onClick = { font = id; store.font = id }, label = { Text(name, maxLines = 1) }) }
+            AssistChip(onClick = { addFont.launch(arrayOf("font/*", "application/x-font-ttf", "application/x-font-otf", "application/vnd.ms-opentype", "application/octet-stream")) },
+                label = { Text("＋ 足す") })
         }
         Text("赤い枠は見本だけで、印刷されません。ずれるときは試し刷りして直します", Modifier.padding(horizontal = 16.dp), color = c.sub, fontSize = 12.sp)
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -282,7 +319,7 @@ private fun PreviewPane(list: List<Atena>, store: PrintStore, title: String, c: 
         }
         Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             OutlinedButton(onClick = { save.launch("宛名_$title.pdf") }, modifier = Modifier.weight(1f)) { Text("PDF で保存") }
-            Button(onClick = { PrintDoc.print(ctx, list, sender, ox, oy, "宛名_$title") }, modifier = Modifier.weight(1f)) { Text("印刷する") }
+            Button(onClick = { PrintDoc.print(ctx, list, sender, ox, oy, "宛名_$title", font) }, modifier = Modifier.weight(1f)) { Text("印刷する") }
         }
     }
 }

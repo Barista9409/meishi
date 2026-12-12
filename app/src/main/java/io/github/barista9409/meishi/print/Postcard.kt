@@ -42,20 +42,26 @@ object Postcard {
     /** 句読点（右上に寄せる） */
     private const val PUNCT = "、。，．,."
 
-    private var serif: Typeface? = null
+    private val cache = mutableMapOf<String, Typeface>()
 
-    /** 明朝体（端末に入っているもの。なければふつうの字） */
-    fun typeface(context: Context): Typeface {
-        serif?.let { return it }
-        val tf = runCatching {
-            if (Build.VERSION.SDK_INT >= 29) {
-                val f = android.graphics.fonts.SystemFonts.getAvailableFonts().firstOrNull { it.file?.name?.contains("SerifCJK", true) == true }
-                    ?: android.graphics.fonts.SystemFonts.getAvailableFonts().firstOrNull { it.file?.name?.contains("Serif", true) == true && it.file?.name?.contains("CJK", true) == true }
-                f?.file?.let { file -> Typeface.Builder(file).setTtcIndex(f.ttcIndex).build() }
-            } else listOf("/system/fonts/NotoSerifCJK-Regular.ttc").map(::File).firstOrNull { it.exists() }?.let { Typeface.createFromFile(it) }
-        }.getOrNull() ?: Typeface.create(Typeface.SERIF, Typeface.NORMAL)
-        serif = tf
-        return tf
+    /** 選べるフォント（ID・名前）：明朝・ゴシックと、本人が足したフォント */
+    fun fonts(context: Context): List<Pair<String, String>> =
+        listOf("serif" to "明朝", "sans" to "ゴシック") + (File(context.filesDir, "fonts").listFiles()?.sortedBy { it.name }?.map { "file:${it.name}" to it.nameWithoutExtension }.orEmpty())
+
+    /** フォント（id は fonts() の ID。なければ明朝。端末に明朝がなければふつうの字） */
+    fun typeface(context: Context, id: String = "serif"): Typeface = cache.getOrPut(id) {
+        runCatching {
+            when {
+                id.startsWith("file:") -> Typeface.createFromFile(File(File(context.filesDir, "fonts"), id.removePrefix("file:")))
+                else -> {
+                    val key = if (id == "sans") "SansCJK" else "SerifCJK"
+                    if (Build.VERSION.SDK_INT >= 29) {
+                        val f = android.graphics.fonts.SystemFonts.getAvailableFonts().firstOrNull { it.file?.name?.contains(key, true) == true }
+                        f?.file?.let { file -> Typeface.Builder(file).setTtcIndex(f.ttcIndex).build() }
+                    } else File("/system/fonts/Noto${key}-Regular.ttc").takeIf { it.exists() }?.let { Typeface.createFromFile(it) }
+                }
+            }
+        }.getOrNull() ?: Typeface.create(if (id == "sans") Typeface.SANS_SERIF else Typeface.SERIF, Typeface.NORMAL)
     }
 
     /** 宛名面を描く。canvas は 1mm = scale ピクセル */
@@ -82,27 +88,31 @@ object Postcard {
             vertical(canvas, line, x, 26f + if (i == 0) 0f else 12f, 108f - if (i == 0) 0f else 12f, 6.2f, ink)
         }
         // 会社・部署（住所の左に小さく）
-        val org = listOf(a.company, a.department).filter { it.isNotBlank() }.map { Atena.vertical(it) }
+        val org = (if (a.showOrg) listOf(a.company, a.department) else emptyList()).filter { it.isNotBlank() }.map { Atena.vertical(it) }
         val orgX0 = 90f - lines.size.coerceAtLeast(1) * 7.5f - 1f
         org.forEachIndexed { i, t -> vertical(canvas, t, orgX0 - i * 6f, 32f, 70f, 5f, ink) }
 
-        // 名前（まん中に大きく）。連名は左に並べ、敬称の高さをそろえる
-        val names = buildList {
-            add(listOf(a.family, a.given).filter { it.isNotBlank() }.joinToString(" "))
-            a.joint.forEach { add(it) }
+        // 名前（まん中に大きく）。姓と名の間は半字あけ、敬称は名前のすぐ下に1字あけて。
+        // 連名は左に並べ、名の頭と敬称の高さをそろえる（姓が違う人は「姓 名」で同じ形に）
+        val people = buildList {
+            add(a.family to a.given)
+            a.joint.forEach { j -> val p = j.trim().split(Regex("[ \u3000]+"), limit = 2); add(if (p.size == 2) p[0] to p[1] else "" to p[0]) }
         }
-        val nameSize = if (names.size >= 3) 8.5f else 10f
-        val gap = nameSize * 1.35f
-        val centerX = (if (org.isEmpty()) 50f else 47f) + (names.size - 1) * gap / 2
-        val top = 30f
-        val honH = a.honorific.length * nameSize
-        val familyLen = a.family.length
-        names.forEachIndexed { i, n ->
+        val famLen = people.maxOf { it.first.length }
+        val givLen = people.maxOf { it.second.length }
+        val units = famLen + (if (givLen > 0 && famLen > 0) 0.5f else 0f) + givLen + 1f + a.honorific.length
+        val nameSize = minOf(if (people.size >= 3) 9f else 10.5f, 108f / units)
+        val gap = nameSize * 1.4f
+        val centerX = (if (org.isEmpty()) 50f else 46f) + (people.size - 1) * gap / 2
+        val top = 32f
+        val givenTop = top + (famLen + if (famLen > 0 && givLen > 0) 0.5f else 0f) * nameSize
+        val honTop = givenTop + givLen * nameSize + nameSize
+        people.forEachIndexed { i, (fam, giv) ->
             val x = centerX - i * gap
-            // 連名で名だけのときは、姓の分だけ下げて名の頭をそろえる
-            val text = if (i > 0 && !n.contains(' ') && familyLen > 0 && a.given.isNotBlank()) " ".repeat(familyLen + 1) + n else n
-            vertical(canvas, text.replace(" ", "　"), x, top, 112f - honH - 4f, nameSize, ink)
-            vertical(canvas, a.honorific, x, top + 112f - honH, honH, nameSize, ink)
+            // 姓は名の上にそろえて下づめ（連名で名だけの人は姓を書かない）
+            if (fam.isNotEmpty()) vertical(canvas, fam, x, top + (famLen - fam.length) * nameSize, fam.length * nameSize, nameSize, ink)
+            if (giv.isNotEmpty()) vertical(canvas, giv, x, givenTop, giv.length * nameSize, nameSize, ink)
+            vertical(canvas, a.honorific, x, honTop, a.honorific.length * nameSize, nameSize, ink)
         }
 
         // 差出人（左下）
@@ -110,11 +120,13 @@ object Postcard {
             Atena.digits(s.postal).take(7).forEachIndexed { i, ch -> centered(canvas, ch.toString(), FROM_BOX_X[i] + FROM_BOX_W / 2, FROM_BOX_Y + FROM_BOX_H / 2, 4f, ink) }
             val sl = s.address.map { Atena.vertical(it) }.filter { it.isNotBlank() }
             sl.forEachIndexed { i, line -> vertical(canvas, line, 31f - i * 4.6f, 76f + if (i == 0) 0f else 5f, 47f - if (i == 0) 0f else 5f, 3.8f, ink) }
-            val me = listOf(listOf(s.family, s.given).filter { it.isNotBlank() }.joinToString("　")) + s.joint
+            val me = listOf(s.family to s.given) + s.joint.map { "" to it }
             val sx = 31f - sl.size.coerceAtLeast(1) * 4.6f - 1.5f
-            me.forEachIndexed { i, n ->
-                val t = if (i > 0 && s.family.isNotBlank() && s.given.isNotBlank()) "　".repeat(s.family.length + 1) + n else n
-                vertical(canvas, t, sx - i * 5.5f, 84f, 40f, 4.8f, ink)
+            val fz = 4.8f
+            val gTop = 84f + (s.family.length + if (s.family.isNotEmpty()) 0.5f else 0f) * fz
+            me.forEachIndexed { i, (fam, giv) ->
+                if (fam.isNotEmpty()) vertical(canvas, fam, sx - i * 5.5f, 84f, fam.length * fz, fz, ink)
+                if (giv.isNotEmpty()) vertical(canvas, giv, sx - i * 5.5f, gTop, 124f - gTop, fz, ink)
             }
         }
         canvas.restore()
@@ -127,35 +139,55 @@ object Postcard {
         canvas.drawText(t, cx, cy - (fm.ascent + fm.descent) / 2, p)
     }
 
-    /** 縦書き。x は列のまん中、上から maxH の中に収める（入らなければ字を小さくする） */
+    /** 半角の英数字のかたまり（縦書きでは横に倒して書く） */
+    private fun isLatin(ch: Char) = ch in 'A'..'Z' || ch in 'a'..'z' || ch in '0'..'9' || ch == '.' || ch == '&' || ch == '\''
+
+    /** 縦書き。x は列のまん中、上から maxH の中に収める（入らなければ字を小さくする）。半角の英字は横に倒す */
     private fun vertical(canvas: Canvas, text: String, x: Float, top: Float, maxH: Float, size: Float, p: Paint) {
         if (text.isEmpty()) return
-        val n = text.length
-        val sz = minOf(size, maxH / n)
-        p.textSize = sz; p.textAlign = Paint.Align.CENTER
+        // かたまりに分ける（英字の続き・それ以外の1字）
+        val parts = mutableListOf<String>()
+        var k = 0
+        while (k < text.length) {
+            if (isLatin(text[k])) { var e = k; while (e < text.length && (isLatin(text[e]) || (text[e] == ' ' && e + 1 < text.length && isLatin(text[e + 1])))) e++; parts += text.substring(k, e); k = e }
+            else { parts += text[k].toString(); k++ }
+        }
+        p.textAlign = Paint.Align.CENTER
+        fun lenAt(sz: Float): Float { p.textSize = sz; return parts.sumOf { s -> (if (s.length > 1 || isLatin(s[0])) p.measureText(s) + sz * 0.1f else sz).toDouble() }.toFloat() }
+        var sz = size
+        if (lenAt(sz) > maxH) sz *= maxH / lenAt(sz)
+        p.textSize = sz
         val fm = p.fontMetrics
+        val base = -(fm.ascent + fm.descent) / 2
         var y = top
-        for (ch in text) {
+        for (s in parts) {
+            val ch = s[0]
+            if (s.length > 1 || isLatin(ch)) {
+                val w = p.measureText(s)
+                val cy = y + w / 2
+                canvas.save(); canvas.rotate(90f, x, cy); canvas.drawText(s, x, cy + base, p); canvas.restore()
+                y += w + sz * 0.1f
+                continue
+            }
             val cy = y + sz / 2
-            val s = ch.toString()
             when {
-                ch == ' ' || ch == '　' -> {}
-                ch in ROTATE -> { canvas.save(); canvas.rotate(90f, x, cy); canvas.drawText(s, x, cy - (fm.ascent + fm.descent) / 2, p); canvas.restore() }
-                ch in SMALL -> canvas.drawText(s, x + sz * 0.1f, cy - (fm.ascent + fm.descent) / 2 - sz * 0.1f, p)
-                ch in PUNCT -> canvas.drawText(s, x + sz * 0.6f, cy - (fm.ascent + fm.descent) / 2 - sz * 0.55f, p)
-                else -> canvas.drawText(s, x, cy - (fm.ascent + fm.descent) / 2, p)
+                ch == ' ' || ch == '\u3000' -> {}
+                ch in ROTATE -> { canvas.save(); canvas.rotate(90f, x, cy); canvas.drawText(s, x, cy + base, p); canvas.restore() }
+                ch in SMALL -> canvas.drawText(s, x + sz * 0.1f, cy + base - sz * 0.1f, p)
+                ch in PUNCT -> canvas.drawText(s, x + sz * 0.6f, cy + base - sz * 0.55f, p)
+                else -> canvas.drawText(s, x, cy + base, p)
             }
             y += sz
         }
     }
 
     /** 見本の画像（幅 px） */
-    fun preview(context: Context, a: Atena, s: Sender, widthPx: Int, offsetX: Float, offsetY: Float): Bitmap {
+    fun preview(context: Context, a: Atena, s: Sender, widthPx: Int, offsetX: Float, offsetY: Float, font: String = "serif"): Bitmap {
         val scale = widthPx / W
         val bmp = Bitmap.createBitmap(widthPx, (H * scale).toInt(), Bitmap.Config.ARGB_8888)
         val c = Canvas(bmp)
         c.drawColor(Color.WHITE)
-        draw(c, a, s, typeface(context), scale, offsetX, offsetY, guides = true)
+        draw(c, a, s, typeface(context, font), scale, offsetX, offsetY, guides = true)
         return bmp
     }
 }

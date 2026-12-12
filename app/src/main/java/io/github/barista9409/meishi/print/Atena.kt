@@ -21,6 +21,8 @@ data class Atena(
     val joint: List<String>,
     /** 敬称（様・御中・殿・先生・御一同様など） */
     val honorific: String,
+    /** 会社・部署を宛名に入れるか（自宅あての年賀状では入れないことが多い） */
+    val showOrg: Boolean = true,
 ) {
     /** 足りないもの（あれば警告） */
     val problems: List<String> get() = buildList {
@@ -36,11 +38,12 @@ data class Atena(
         val postal: String? = null,
         val address: List<String>? = null,
         val skip: Boolean = false,
+        val showOrg: Boolean? = null,
     )
 
     fun with(f: Fix?): Atena = if (f == null) this else copy(
         honorific = f.honorific ?: honorific, joint = f.joint ?: joint,
-        postal = f.postal ?: postal, address = f.address ?: address,
+        postal = f.postal ?: postal, address = f.address ?: address, showOrg = f.showOrg ?: showOrg,
     )
 
     companion object {

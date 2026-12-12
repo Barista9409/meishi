@@ -26,7 +26,8 @@ object Sources {
                 val id = c.getLong(0)
                 when (c.getString(1)) {
                     // DATA2 名・DATA3 姓
-                    StructuredName.CONTENT_ITEM_TYPE -> if (id !in fam) fam[id] = s(4) to s(3)
+                    // 名が分かれている行を先に使う（つながった連絡先で、片方だけ分かれていることがある）
+                    StructuredName.CONTENT_ITEM_TYPE -> if (id !in fam || (fam[id]!!.second.isEmpty() && s(3).isNotEmpty())) fam[id] = s(4) to s(3)
                     // DATA1 会社・DATA5 部署
                     Organization.CONTENT_ITEM_TYPE -> if (id !in org) org[id] = s(2) to s(6)
                     // DATA1 まとめた住所・DATA2 種類・DATA4 番地・DATA7 市区町村・DATA8 都道府県・DATA9 郵便番号
@@ -43,12 +44,24 @@ object Sources {
             }
         }
         return people.map { p ->
-            val (family0, given) = fam[p.id] ?: ("" to "")
-            val family = family0.ifEmpty { if (given.isEmpty()) p.name else "" }
+            var (family, given) = fam[p.id] ?: ("" to "")
+            if (family.isEmpty() && given.isEmpty()) family = p.name
+            // 姓に「姓 名」がまとめて入っているときは空白で分ける
+            if (given.isEmpty()) {
+                val byName = p.name.trim().split(Regex("[ \u3000]+"), limit = 2)
+                val bySpace = family.trim().split(Regex("[ \u3000]+"), limit = 2)
+                when {
+                    bySpace.size == 2 -> { family = bySpace[0]; given = bySpace[1] }
+                    // 表示名が「姓 名」で、姓の欄が表示名から空白を抜いたものなら、表示名で分ける
+                    byName.size == 2 && family == byName[0] + byName[1] -> { family = byName[0]; given = byName[1] }
+                }
+            }
             val (company, dept) = org[p.id] ?: ("" to "")
             val (zip, addr) = post[p.id] ?: ("" to "")
             Atena("c:${p.lookupKey}", p.name, zip, Atena.splitAddress(addr),
-                if (company == family) "" else company, dept, family, given, emptyList(), Atena.honorificFor(family, given))
+                if (company == family) "" else company, dept, family, given, emptyList(), Atena.honorificFor(family, given),
+                // 自宅の住所あてなら所属先は入れない（仕事の住所か、住所の種類が自宅でないときだけ入れる）
+                showOrg = p.id !in home)
         }
     }
 

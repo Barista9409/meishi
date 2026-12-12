@@ -21,17 +21,20 @@ class PrintStore(context: Context) {
     var offsetX: Float get() = p.getFloat("ox", 0f); set(v) { p.edit().putFloat("ox", v).apply() }
     var offsetY: Float get() = p.getFloat("oy", 0f); set(v) { p.edit().putFloat("oy", v).apply() }
 
+    /** 宛名のフォント（Postcard.fonts の ID） */
+    var font: String get() = p.getString("font", "serif")!!; set(v) { p.edit().putString("font", v).apply() }
+
     fun fix(key: String): Atena.Fix? = runCatching {
         val o = JSONObject(p.getString("fix:$key", null) ?: return null)
         Atena.Fix(o.optString("honorific").ifEmpty { null }, o.optJSONArray("joint")?.let(::strings), o.optString("postal").ifEmpty { null },
-            o.optJSONArray("address")?.let(::strings), o.optBoolean("skip"))
+            o.optJSONArray("address")?.let(::strings), o.optBoolean("skip"), if (o.has("showOrg")) o.optBoolean("showOrg") else null)
     }.getOrNull()
 
     fun setFix(key: String, f: Atena.Fix?) {
         if (f == null || f == Atena.Fix()) { p.edit().remove("fix:$key").apply(); return }
         p.edit().putString("fix:$key", JSONObject().apply {
             f.honorific?.let { put("honorific", it) }; f.joint?.let { put("joint", JSONArray(it)) }
-            f.postal?.let { put("postal", it) }; f.address?.let { put("address", JSONArray(it)) }; put("skip", f.skip)
+            f.postal?.let { put("postal", it) }; f.address?.let { put("address", JSONArray(it)) }; put("skip", f.skip); f.showOrg?.let { put("showOrg", it) }
         }.toString()).apply()
     }
 
