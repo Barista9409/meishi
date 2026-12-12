@@ -352,7 +352,7 @@ fun ContactsScreen(onOpen: (Long) -> Unit, onOpenCard: (String) -> Unit, onSetti
             // ラベル（押すと下から縦の一覧。選んでいるラベルはその色に）
             val lc = labelFilter?.let { labelColor(it) }
             Row(
-                Modifier.weight(1f, fill = false).clip(RoundedCornerShape(50)).background(lc ?: c.fill)
+                Modifier.widthIn(max = 140.dp).clip(RoundedCornerShape(50)).background(lc ?: c.fill)
                     .clickable { labelPick = true }.padding(start = 12.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -368,7 +368,7 @@ fun ContactsScreen(onOpen: (Long) -> Unit, onOpenCard: (String) -> Unit, onSetti
             Spacer(Modifier.weight(1f))
             // アカウント（右端。押すと下から縦の一覧）
             Row(
-                Modifier.weight(1f, fill = false).clip(RoundedCornerShape(50)).background(if (current != null) c.blue else c.fill)
+                Modifier.widthIn(max = 140.dp).clip(RoundedCornerShape(50)).background(if (current != null) c.blue else c.fill)
                     .clickable { chooser = true }.padding(start = 12.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
