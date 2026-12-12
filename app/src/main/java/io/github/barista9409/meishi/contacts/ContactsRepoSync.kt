@@ -1,0 +1,350 @@
+package io.github.barista9409.meishi.contacts
+
+import android.Manifest
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
+import io.github.barista9409.meishi.MainActivity
+import io.github.barista9409.meishi.R
+import io.github.barista9409.meishi.data.ChangeLog
+import io.github.barista9409.meishi.sync.GitHub
+import io.github.barista9409.meishi.sync.SyncSettings
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+
+/**
+ * 端末の全アカウントの連絡先を、GitHub の contacts/<アカウント>/<id>.json と同期する（名刺の同期と同じコミットに入れる）。
+ * AI などが GitHub で直した・足した・消した・移した連絡先は端末に入れ、変える前の中身を ChangeLog に残す（30日は戻せる）。
+ * 一度に10件以上消すときは、通知で本人に確かめてから消す。通話の記録や SMS は扱わない
+ */
+class ContactsRepoSync(private val context: Context) {
+    data class Result(
+        var pushed: Int = 0, var pulled: Int = 0, var created: Int = 0, var moved: Int = 0,
+        var deletedLocal: Int = 0, var deletedRemote: Int = 0, var pending: Int = 0, var skipped: Int = 0, var more: Boolean = false,
+    )
+
+    private val device = DeviceContacts(context)
+    private val log = ChangeLog(context)
+    private val stateFile = File(context.filesDir, "sync/contacts.json")
+    private val prefs = context.getSharedPreferences("contacts_sync", Context.MODE_PRIVATE)
+
+    private fun loadState(): MutableMap<String, ContactsPlan.Known> {
+        val out = mutableMapOf<String, ContactsPlan.Known>()
+        runCatching {
+            val j = JSONObject(stateFile.readText())
+            j.keys().forEach { k -> j.getJSONObject(k).let { out[k] = ContactsPlan.Known(it.getLong("raw"), it.getString("key"), it.getString("sha"), it.getString("folder")) } }
+        }
+        return out
+    }
+
+    private fun saveState(s: Map<String, ContactsPlan.Known>) {
+        val j = JSONObject()
+        s.forEach { (k, v) -> j.put(k, JSONObject().put("raw", v.raw).put("key", v.key).put("sha", v.sha).put("folder", v.folder)) }
+        stateFile.parentFile?.mkdirs()
+        val tmp = File(stateFile.path + ".tmp")
+        tmp.writeText(j.toString())
+        tmp.renameTo(stateFile)
+    }
+
+    /** リポジトリを変えたとき */
+    fun reset() { stateFile.delete(); prefs.edit().clear().apply() }
+
+    private fun label(acc: DeviceContacts.Acc) = acc.name ?: DeviceContacts.DEVICE
+
+    private fun keyOf(d: ContactData) = GitHub.blobSha(d.contentKey().toByteArray())
+
+    /**
+     * 1回分。changes に GitHub へ書くものを足す。返す関数はコミットできたあとに呼ぶ（送った分の記録を残す）
+     * SyncEngine の鍵（lock）の中で呼ぶ
+     */
+    suspend fun round(gh: GitHub, tree: Map<String, String>, changes: MutableList<GitHub.Change>, progress: (String) -> Unit): Pair<Result, () -> Unit> {
+        val r = Result()
+        progress("連絡先を確かめています")
+        val raws = device.readAll()
+        val accounts = device.accounts()
+        val state = loadState()
+        val firstRun = !prefs.getBoolean(STARTED, false)
+        val after = mutableMapOf<String, ContactsPlan.Known?>()
+
+        // 端末の1件ごとに ID を決める（前に決めた ID → Google などの ID → 端末の番号）
+        val byRaw = state.entries.associate { it.value.raw to it.key }
+        val used = mutableSetOf<String>()
+        val devs = mutableMapOf<String, D>()
+        for (raw in raws) {
+            var id = byRaw[raw.rawId] ?: raw.sourceId?.let { ContactData.safeName(it) } ?: "r${raw.rawId}"
+            if (id in used) id = "$id-r${raw.rawId}"
+            used += id
+            devs[id] = make(id, raw)
+        }
+
+        // GitHub のファイル（contacts/<フォルダ>/<id>.json）
+        val remote = mutableMapOf<String, ContactsPlan.Rem>()
+        for ((path, sha) in tree) {
+            if (!path.startsWith(DIR) || !path.endsWith(".json")) continue
+            val parts = path.removePrefix(DIR).split('/')
+            if (parts.size != 2) continue
+            val id = parts[1].removeSuffix(".json")
+            val known = state[id]
+            // 同じ id が2つのフォルダにあるとき（移さずに写した）は、前回のフォルダのほうを使う
+            if (id in remote && known?.folder != parts[0]) { r.skipped++; continue }
+            remote[id] = ContactsPlan.Rem(sha, parts[0])
+        }
+
+        val ids = (devs.keys + remote.keys + state.keys).toSortedSet()
+        val actions = ids.associateWith { id ->
+            ContactsPlan.decide(devs[id]?.dev, remote[id], state[id], firstRun)
+        }
+
+        // 受け取るものは、まとめて同時に取りに行く
+        val need = actions.filterValues { it == ContactsPlan.Action.PULL || it == ContactsPlan.Action.BOTH || it == ContactsPlan.Action.CREATE_LOCAL }.keys.toList()
+        val fetch = need.take(FETCH_PER_ROUND)
+        if (fetch.size < need.size) r.more = true
+        val fetched = java.util.concurrent.ConcurrentHashMap<String, ContactData>()
+        if (fetch.isNotEmpty()) {
+            progress("連絡先を受け取っています")
+            val gate = Semaphore(8)
+            coroutineScope {
+                fetch.map { id ->
+                    async(Dispatchers.IO) {
+                        gate.withPermit {
+                            runCatching { ContactData.fromJson(JSONObject(gh.blob(remote[id]!!.sha).toString(Charsets.UTF_8)), id) }
+                                .onSuccess { fetched[id] = it }
+                        }
+                    }
+                }.awaitAll()
+            }
+        }
+
+        val logs = mutableListOf<ChangeLog.Entry>()
+        val touched = mutableMapOf<String, Long>()
+        val toDelete = mutableListOf<String>()
+        var pushes = PUSH_PER_ROUND
+        fun path(folder: String, id: String) = "$DIR$folder/$id.json"
+        /**
+         * 端末に書いたらすぐ記録する（途中で止まっても、次の回に二重に作らない）。
+         * 中身の印は空にしておくので、読み直せなかったときは次の回に端末の形で送り直す
+         */
+        fun wrote(id: String, raw: Long, rem: ContactsPlan.Rem) {
+            state[id] = ContactsPlan.Known(raw, "", rem.sha, rem.folder)
+            saveState(state)
+        }
+        fun push(id: String) {
+            val d = devs[id]!!
+            val rem = remote[id]
+            if (pushes <= 0) { r.more = true; return }
+            if (rem == null || rem.sha != d.dev.sha || rem.folder != d.dev.folder) {
+                pushes--
+                changes += GitHub.Change(path(d.dev.folder, id), content = d.text)
+                if (rem != null && rem.folder != d.dev.folder) changes += GitHub.Change(path(rem.folder, id), delete = true)
+                r.pushed++
+            }
+            after[id] = ContactsPlan.Known(d.raw.rawId, d.dev.key, d.dev.sha, d.dev.folder)
+        }
+        /** GitHub の中身を端末に入れる（フォルダが変わっていれば、そのアカウントへ移す） */
+        fun pull(id: String) {
+            val d = devs[id]!!
+            val rem = remote[id]!!
+            val data = fetched[id]?.copy(cardUid = null) ?: return
+            val acc = accounts[rem.folder]
+            if (acc == null) { r.skipped++; return }
+            if (rem.folder == d.dev.folder) {
+                device.update(d.raw.rawId, d.raw.acc, data)
+                wrote(id, d.raw.rawId, rem)
+                logs += ChangeLog.entry(ChangeLog.Kind.CONTACT, id, data.displayName, ChangeLog.EDITED, d.text, d.dev.folder)
+                touched[id] = d.raw.rawId; r.pulled++
+            } else {
+                // 別のアカウントへ移す：移す先に作ってから、前のを消す（写真などは移らない）
+                val raw = device.insert(acc, data)
+                wrote(id, raw, rem)
+                device.delete(d.raw.rawId)
+                logs += ChangeLog.entry(ChangeLog.Kind.CONTACT, id, data.displayName, ChangeLog.MOVED, d.text, d.dev.folder, rem.folder)
+                touched[id] = raw; r.moved++
+            }
+        }
+
+        for (id in ids) {
+            val known = state[id]
+            try { when (actions[id]!!) {
+                ContactsPlan.Action.NONE -> { val d = devs[id]!!; state[id] = ContactsPlan.Known(d.raw.rawId, d.dev.key, remote[id]!!.sha, remote[id]!!.folder) }
+                ContactsPlan.Action.FORGET -> state.remove(id)
+                ContactsPlan.Action.PUSH -> push(id)
+                ContactsPlan.Action.PULL -> if (fetched.containsKey(id)) pull(id)
+                ContactsPlan.Action.BOTH -> fetched[id]?.let { rd -> if (rd.updatedAt > devs[id]!!.data.updatedAt) pull(id) else push(id) }
+                ContactsPlan.Action.CREATE_LOCAL -> {
+                    val data = fetched[id]?.copy(cardUid = null) ?: continue
+                    val acc = accounts[remote[id]!!.folder] ?: run { r.skipped++; null } ?: continue
+                    val raw = device.insert(acc, data)
+                    wrote(id, raw, remote[id]!!)
+                    logs += ChangeLog.entry(ChangeLog.Kind.CONTACT, id, data.displayName, ChangeLog.ADDED, null, remote[id]!!.folder)
+                    touched[id] = raw; r.created++
+                }
+                ContactsPlan.Action.DELETE_LOCAL -> toDelete += id
+                ContactsPlan.Action.DELETE_REMOTE -> {
+                    val rem = remote[id]!!
+                    changes += GitHub.Change(path(rem.folder, id), delete = true)
+                    after[id] = null; r.deletedRemote++
+                    if (known == null) state.remove(id)
+                }
+            } } catch (e: Exception) {
+                // 1件だけうまくいかなくても、ほかは続ける（例：アカウントが消えた・中身が壊れている）
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                r.skipped++
+            }
+        }
+
+        // 消す：一度に10件以上なら、本人が通知から「消す」を選ぶまで待つ
+        val approved = prefs.getStringSet(APPROVED, emptySet())!!
+        val now = toDelete.filter { it in approved }.toMutableList()
+        val rest = toDelete.filter { it !in approved }
+        if (rest.size >= ContactsPlan.CONFIRM_DELETES) {
+            val before = pending().map { it.first }.toSet()
+            savePending(rest.map { it to devs[it]!!.data.displayName })
+            if (before != rest.toSet()) notifyPending(rest.size)
+            r.pending = rest.size
+        } else { now += rest; savePending(emptyList()) }
+        for (id in now) {
+            val d = devs[id]!!
+            if (runCatching { device.delete(d.raw.rawId) }.isFailure) { r.skipped++; continue }
+            logs += ChangeLog.entry(ChangeLog.Kind.CONTACT, id, d.data.displayName, ChangeLog.DELETED, d.text, d.dev.folder)
+            state.remove(id); r.deletedLocal++
+        }
+        if (now.isNotEmpty()) prefs.edit().putStringSet(APPROVED, approved - now.toSet()).apply()
+
+        // 入れたものを読み直す。端末で形が変わった（電話番号の書き方など）ときは、端末の形で GitHub も直す
+        if (touched.isNotEmpty()) {
+            val back = runCatching { device.readAll(touched.values) }.getOrDefault(emptyList()).associateBy { it.rawId }
+            for ((id, raw) in touched) {
+                val rr = back[raw] ?: continue
+                val d = make(id, rr)
+                devs[id] = d
+                val rem = remote[id]!!
+                state[id] = ContactsPlan.Known(raw, d.dev.key, rem.sha, rem.folder)
+                if (d.dev.sha != rem.sha || d.dev.folder != rem.folder) push(id)
+            }
+        }
+        log.add(logs)
+        saveState(state)
+        return r to {
+            val s = loadState()
+            after.forEach { (k, v) -> if (v == null) s.remove(k) else s[k] = v }
+            saveState(s)
+            prefs.edit().putBoolean(STARTED, true).apply()
+        }
+    }
+
+    /** 端末の1件と、それをファイルにしたもの */
+    private class D(val raw: DeviceContacts.Raw, val data: ContactData, val text: String, val dev: ContactsPlan.Dev)
+
+    private fun make(id: String, raw: DeviceContacts.Raw): D {
+        val data = raw.data.copy(id = id)
+        val text = data.fileText(label(raw.acc))
+        return D(raw, data, text, ContactsPlan.Dev(GitHub.blobSha(text.toByteArray()), keyOf(data), raw.acc.folder, readOnly = data.cardUid != null))
+    }
+
+    /**
+     * 受け取って入れた変更を戻す（SyncEngine の鍵の中で呼ぶ）。戻した中身は、次の同期で GitHub にも送る
+     */
+    fun undo(e: ChangeLog.Entry) {
+        val id = e.target
+        val state = loadState()
+        val known = state[id]
+        val alive = known?.raw?.takeIf { device.exists(it) }
+        if (e.action == ChangeLog.ADDED) {
+            // 足したのを戻す：消す（次の同期で GitHub のファイルも消える）
+            alive?.let { device.delete(it) }
+            return
+        }
+        val before = ContactData.fromJson(JSONObject(e.before ?: error("戻す中身がありません")), id).copy(cardUid = null)
+        val acc = device.accounts()[e.folder] ?: error("アカウント「${e.folder}」が端末にありません")
+        val raw = if (alive != null) {
+            val now = device.readAll(listOf(alive)).firstOrNull()
+            if (now != null && now.acc.folder == e.folder) { device.update(alive, acc, before); alive }
+            else { val n = device.insert(acc, before); device.delete(alive); n }
+        } else device.insert(acc, before)
+        // 「端末で変わった」ことにして、次の同期で GitHub に送る
+        state[id] = ContactsPlan.Known(raw, "", known?.sha ?: "", known?.folder ?: e.folder)
+        saveState(state)
+    }
+
+    /** バックアップ用：端末の連絡先を、GitHub と同じ ID でフォルダ（アカウント）ごとに */
+    fun snapshot(): List<Pair<DeviceContacts.Acc, ContactData>> {
+        val byRaw = loadState().entries.associate { it.value.raw to it.key }
+        return device.readAll().map { raw -> raw.acc to raw.data.copy(id = byRaw[raw.rawId] ?: raw.sourceId?.let { ContactData.safeName(it) } ?: "r${raw.rawId}") }
+    }
+
+    // ---- 消すのを待っているもの ----
+
+    /** 確かめ待ちの (id, 名前) */
+    fun pending(): List<Pair<String, String>> = runCatching {
+        val a = JSONArray(prefs.getString(PENDING, "[]"))
+        (0 until a.length()).map { a.getJSONArray(it).let { p -> p.getString(0) to p.getString(1) } }
+    }.getOrDefault(emptyList())
+
+    private fun savePending(list: List<Pair<String, String>>) {
+        prefs.edit().putString(PENDING, JSONArray().apply { list.forEach { put(JSONArray().put(it.first).put(it.second)) } }.toString()).apply()
+    }
+
+    /** 本人が「消す」を選んだ：次の同期で消す */
+    fun approvePending() {
+        val ids = pending().map { it.first }.toSet()
+        prefs.edit().putStringSet(APPROVED, prefs.getStringSet(APPROVED, emptySet())!! + ids).apply()
+        savePending(emptyList())
+        NotificationManagerCompat.from(context).cancel(NOTIFY_ID)
+    }
+
+    /** 本人が「消さない」を選んだ：端末の連絡先を GitHub に送り直す */
+    fun rejectPending() {
+        val ids = pending().map { it.first }.toSet()
+        val s = loadState()
+        ids.forEach { s.remove(it) }
+        saveState(s)
+        savePending(emptyList())
+        NotificationManagerCompat.from(context).cancel(NOTIFY_ID)
+    }
+
+    private fun notifyPending(n: Int) {
+        if (Build.VERSION.SDK_INT >= 26) context.getSystemService(NotificationManager::class.java)
+            .createNotificationChannel(NotificationChannel(CHANNEL, "連絡先の確認", NotificationManager.IMPORTANCE_HIGH))
+        if (Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
+        val intent = Intent(context, MainActivity::class.java).putExtra(MainActivity.EXTRA_OPEN_CHANGES, true)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        val pi = PendingIntent.getActivity(context, 2, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val note = NotificationCompat.Builder(context, CHANNEL)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle("連絡先を $n 件消してよいか確かめてください")
+            .setContentText("GitHub で $n 件の連絡先が消されました。タップして、消すか残すかを選んでください")
+            .setContentIntent(pi).setAutoCancel(true).build()
+        NotificationManagerCompat.from(context).notify(NOTIFY_ID, note)
+    }
+
+    companion object {
+        const val DIR = "contacts/"
+        private const val FETCH_PER_ROUND = 300
+        private const val PUSH_PER_ROUND = 1500
+        private const val STARTED = "started"
+        private const val PENDING = "pending"
+        private const val APPROVED = "approved"
+        private const val CHANNEL = "contacts"
+        private const val NOTIFY_ID = 3
+
+        /** バックアップ（ドライブなど）に連絡先も入れるか */
+        fun backupEnabled(context: Context) = io.github.barista9409.meishi.Settings(context).backupContacts && ContactsSync.hasPermission(context)
+
+        fun enabled(context: Context) = SyncSettings(context).syncContacts && ContactsSync.hasPermission(context)
+    }
+}

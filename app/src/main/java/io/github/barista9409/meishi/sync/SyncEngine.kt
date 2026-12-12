@@ -21,7 +21,7 @@ import java.io.File
  * Claude などがリポジトリで名刺を足したり直したりしても、次の同期で端末に入る
  */
 class SyncEngine(private val context: Context) {
-    data class Round(var pulled: Int = 0, var pushed: Int = 0, var deletedLocal: Int = 0, var deletedRemote: Int = 0, var more: Boolean = false)
+    data class Round(var pulled: Int = 0, var pushed: Int = 0, var deletedLocal: Int = 0, var deletedRemote: Int = 0, var more: Boolean = false, var contacts: io.github.barista9409.meishi.contacts.ContactsRepoSync.Result? = null)
 
     private val repo = CardRepository(context)
     private val stateFile = File(context.filesDir, "sync/state.json")
@@ -46,7 +46,7 @@ class SyncEngine(private val context: Context) {
     }
 
     /** リポジトリを変えたときは、前の記録を捨てる（別のリポジトリの状態で端末の名刺を消さないため） */
-    fun reset() { stateFile.delete() }
+    fun reset() { stateFile.delete(); io.github.barista9409.meishi.contacts.ContactsRepoSync(context).reset() }
 
     /** 仕様書などで直すべきもの。GitHub の中身が前回確かめたときのままなら読みに行かない */
     private fun specChanges(gh: GitHub, tree: Map<String, String>): List<GitHub.Change> {
@@ -91,6 +91,9 @@ class SyncEngine(private val context: Context) {
         var downloads = DOWNLOADS_PER_ROUND
         var uploads = UPLOADS_PER_ROUND
         var shrunk = 0
+        val cardLogs = mutableListOf<io.github.barista9409.meishi.data.ChangeLog.Entry>()
+        // 初めての同期（全部受け取る）は記録しない
+        val firstSync = state.isEmpty()
 
         // 受け取る名刺は、まとめて同時に取りに行く（1枚ずつだと数百枚で何分もかかる）
         val needed = uids.filter { uid ->
@@ -147,6 +150,10 @@ class SyncEngine(private val context: Context) {
                     val front = image(card.frontImage); val back = image(card.backImage)
                     if (!ok) { r.more = true; continue }
                     val saved = repo.putFromSync(card.copy(frontImage = front, backImage = back))
+                    // 30日は戻せるように、変える前を残す
+                    cardLogs += io.github.barista9409.meishi.data.ChangeLog.entry(io.github.barista9409.meishi.data.ChangeLog.Kind.CARD, uid, saved.displayName,
+                        if (local == null) io.github.barista9409.meishi.data.ChangeLog.ADDED else io.github.barista9409.meishi.data.ChangeLog.EDITED,
+                        local?.let { Backup.toJson(it).toString() })
                     // 前の画像が使われなくなったら消す
                     listOfNotNull(local?.frontImage, local?.backImage).filter { it != saved.frontImage && it != saved.backImage }.forEach { repo.images.delete(it) }
                     state[uid] = SyncPlan.Known(rSha!!, saved.updatedAt)
@@ -171,13 +178,18 @@ class SyncEngine(private val context: Context) {
                     if (sha != rSha) { changes += GitHub.Change(path, content = text); r.pushed++ }
                     afterCommit[uid] = SyncPlan.Known(sha, card.updatedAt)
                 }
-                SyncPlan.Action.DELETE_LOCAL -> { repo.deleteFromSync(local!!); state.remove(uid); r.deletedLocal++ }
+                SyncPlan.Action.DELETE_LOCAL -> {
+                    cardLogs += io.github.barista9409.meishi.data.ChangeLog.entry(io.github.barista9409.meishi.data.ChangeLog.Kind.CARD, uid, local!!.displayName,
+                        io.github.barista9409.meishi.data.ChangeLog.DELETED, Backup.toJson(local).toString())
+                    repo.deleteFromSync(local); state.remove(uid); r.deletedLocal++
+                }
                 SyncPlan.Action.DELETE_REMOTE -> { changes += GitHub.Change(path, delete = true); afterCommit[uid] = null; r.deletedRemote++ }
                 SyncPlan.Action.BOTH -> {}
             }
         }
         // 引いた・消した分の記録はここで残す（コミットに失敗しても、やり直しで二重にしない）
         saveState(state)
+        if (!firstSync) io.github.barista9409.meishi.data.ChangeLog(context).add(cardLogs)
         if (r.pulled + r.deletedLocal > 0) repo.receivedFromSync()
 
         // どの名刺にも使われなくなった画像を GitHub から消す（全部そろったときだけ）
@@ -187,18 +199,28 @@ class SyncEngine(private val context: Context) {
                 .forEach { changes += GitHub.Change(it, delete = true) }
         }
 
+        // 端末の全アカウントの連絡先（設定でオフにしたとき・許可がないときはしない）
+        val contacts = if (io.github.barista9409.meishi.contacts.ContactsRepoSync.enabled(context))
+            io.github.barista9409.meishi.contacts.ContactsRepoSync(context).round(gh, tree, changes, progress) else null
+        r.contacts = contacts?.first
+        if (contacts?.first?.more == true) r.more = true
+
         // AI 向けの仕様書と入口（仕様.md・meishi.json は上書き。CLAUDE.md・AGENTS.md はアプリが書く部分だけ）
         changes += specChanges(gh, tree)
 
         if (changes.isNotEmpty()) {
             progress("送っています（名刺 ${r.pushed}）")
-            val msg = "アプリから同期（送った名刺 ${r.pushed}・消した名刺 ${r.deletedRemote}" + (if (shrunk > 0) "・縮めた画像 $shrunk" else "") + "）"
+            val c = r.contacts
+            val msg = "アプリから同期（送った名刺 ${r.pushed}・消した名刺 ${r.deletedRemote}" + (if (shrunk > 0) "・縮めた画像 $shrunk" else "") +
+                (if (c != null && c.pushed + c.deletedRemote > 0) "・送った連絡先 ${c.pushed}・消した連絡先 ${c.deletedRemote}" else "") + "）"
             gh.commit(head, changes, msg)
+            contacts?.second?.invoke()
             afterCommit.forEach { (k, v) -> if (v == null) state.remove(k) else state[k] = v }
             saveState(state)
         } else {
             afterCommit.forEach { (k, v) -> if (v == null) state.remove(k) else state[k] = v }
             saveState(state)
+            contacts?.second?.invoke()
         }
         r
     }
@@ -211,7 +233,8 @@ class SyncEngine(private val context: Context) {
         /** 1回で受け取る名刺の数と、同時に取りに行く数 */
         private const val CARDS_PER_ROUND = 400
         private const val PARALLEL = 8
-        private val lock = Mutex()
+        /** 同期と、変更を戻す操作が重ならないように */
+        val lock = Mutex()
 
         /** リポジトリに置く形。人が読み書きしやすいよう字下げする（検索用の項目は入れない） */
         fun cardJson(c: Card): String = Backup.toJson(c).toString(2) + "\n"

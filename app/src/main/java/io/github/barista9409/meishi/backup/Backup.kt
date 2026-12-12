@@ -49,6 +49,20 @@ class Backup(private val context: Context, private val repo: CardRepository) {
                 zip.putNextEntry(ZipEntry("cards.json"))
                 zip.write(JSONObject().put("format", "meishi-backup").put("version", 1).put("cards", arr).toString(1).toByteArray())
                 zip.closeEntry()
+                // 連絡先（全アカウント）：GitHub と同じ形の JSON と、アカウントごとの vCard
+                if (io.github.barista9409.meishi.contacts.ContactsRepoSync.backupEnabled(context)) {
+                    val people = runCatching { io.github.barista9409.meishi.contacts.ContactsRepoSync(context).snapshot() }.getOrDefault(emptyList())
+                    people.groupBy { it.first.folder }.forEach { (folder, list) ->
+                        list.forEach { (acc, d) ->
+                            zip.putNextEntry(ZipEntry("contacts/$folder/${d.id}.json"))
+                            zip.write(d.fileText(acc.name ?: io.github.barista9409.meishi.contacts.DeviceContacts.DEVICE).toByteArray())
+                            zip.closeEntry()
+                        }
+                        zip.putNextEntry(ZipEntry("連絡先/$folder.vcf"))
+                        list.forEach { zip.write(io.github.barista9409.meishi.contacts.ContactData.vCard(it.second).toByteArray()) }
+                        zip.closeEntry()
+                    }
+                }
                 cards.flatMap { listOfNotNull(it.frontImage, it.backImage) }.forEach { name ->
                     val f = repo.images.file(name)
                     if (f.exists()) {
@@ -137,6 +151,7 @@ class Backup(private val context: Context, private val repo: CardRepository) {
             put("favorite", c.favorite); put("createdAt", c.createdAt); put("updatedAt", c.updatedAt)
             // オンのときだけ書く（オフの名刺の JSON は前と同じまま）
             if (c.inContacts) put("inContacts", true)
+            if (c.contactsAccount.isNotEmpty()) put("contactsAccount", c.contactsAccount)
         }
 
         fun fromJson(o: JSONObject): Card = Card(
@@ -149,7 +164,7 @@ class Backup(private val context: Context, private val repo: CardRepository) {
             metAt = o.optLong("metAt", System.currentTimeMillis()),
             frontImage = o.optString("frontImage").takeIf { !o.isNull("frontImage") && it.isNotEmpty() },
             backImage = o.optString("backImage").takeIf { !o.isNull("backImage") && it.isNotEmpty() },
-            ocrText = o.optString("ocrText"), needsReview = o.optBoolean("needsReview"), favorite = o.optBoolean("favorite"), inContacts = o.optBoolean("inContacts"),
+            ocrText = o.optString("ocrText"), needsReview = o.optBoolean("needsReview"), favorite = o.optBoolean("favorite"), inContacts = o.optBoolean("inContacts"), contactsAccount = o.optString("contactsAccount"),
             createdAt = o.optLong("createdAt", System.currentTimeMillis()), updatedAt = o.optLong("updatedAt", System.currentTimeMillis()),
         )
     }

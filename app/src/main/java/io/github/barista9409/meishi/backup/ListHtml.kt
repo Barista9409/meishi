@@ -46,7 +46,17 @@ class ListHtml(private val context: Context, private val repo: CardRepository) {
             w.write(toJson(c).toString())
         }
         w.write("]")
-        w.write(template, at + mark.length, template.length - at - mark.length)
+        // 連絡先（全アカウント）。入れないときは空のまま
+        val mark2 = "/*PEOPLE*/[]"
+        val at2 = template.indexOf(mark2, at).takeIf { it >= 0 } ?: error("一覧のひな形が壊れています")
+        w.write(template, at + mark.length, at2 - at - mark.length)
+        w.write("[")
+        if (io.github.barista9409.meishi.contacts.ContactsRepoSync.backupEnabled(context)) {
+            runCatching { io.github.barista9409.meishi.contacts.ContactsRepoSync(context).snapshot() }.getOrDefault(emptyList())
+                .forEachIndexed { i, (acc, d) -> if (i > 0) w.write(","); w.write(person(acc, d).toString()) }
+        }
+        w.write("]")
+        w.write(template, at2 + mark2.length, template.length - at2 - mark2.length)
         return cards.size
     }
 
@@ -59,6 +69,24 @@ class ListHtml(private val context: Context, private val repo: CardRepository) {
         put("thumb", c.frontImage?.let { thumb(it) }.orEmpty())
         put("front", c.frontImage?.let { picture(it) }.orEmpty())
         put("back", c.backImage?.let { picture(it) }.orEmpty())
+    }
+
+    /** 連絡先1件（一覧で見る分だけ。短い名前にして小さくする） */
+    private fun person(acc: io.github.barista9409.meishi.contacts.DeviceContacts.Acc, d: io.github.barista9409.meishi.contacts.ContactData) = JSONObject().apply {
+        val t = io.github.barista9409.meishi.contacts.ContactData.Companion::typeLabel
+        fun pairs(l: List<io.github.barista9409.meishi.contacts.ContactData.Typed>) = org.json.JSONArray().apply { l.forEach { put(org.json.JSONArray().put(t(it.type, it.label)).put(it.value)) } }
+        put("a", acc.name ?: io.github.barista9409.meishi.contacts.DeviceContacts.DEVICE)
+        put("n", d.displayName)
+        put("k", listOf(d.familyNameKana, d.givenNameKana).filter { it.isNotBlank() }.joinToString(" "))
+        put("o", d.organizations.joinToString("\n") { listOf(it.company, it.department, it.title).filter { s -> s.isNotBlank() }.joinToString(" ") })
+        put("p", pairs(d.phones)); put("e", pairs(d.emails))
+        put("ad", org.json.JSONArray().apply { d.addresses.forEach { put(org.json.JSONArray().put(t(it.type, it.label)).put(it.formatted.ifBlank { listOf(it.postalCode, it.region, it.city, it.street).filter { s -> s.isNotBlank() }.joinToString(" ") })) } })
+        put("w", org.json.JSONArray(d.websites.map { it.value }))
+        put("ev", pairs(d.events))
+        put("g", d.groups.joinToString("、"))
+        put("m", d.note)
+        if (d.starred) put("s", true)
+        d.cardUid?.let { put("c", it) }
     }
 
     /** 拡大用：長い辺 900px・品質 50 */

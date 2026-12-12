@@ -42,50 +42,73 @@ class ContactsSync(private val context: Context) {
     fun allowed(): Boolean = hasPermission(context)
 
     suspend fun run(): Result? {
-        val account = settings.contactsAccount
-        if (account.isEmpty() || !allowed()) return null
+        val default = settings.contactsAccount
+        if (!allowed()) return null
         val cards = repo.getAll()
-        val linked = linked(account)
+        // 名刺ごとに入れる先（選んでいなければ設定のアカウント）
+        fun target(c: Card) = c.contactsAccount.ifEmpty { default }
+        val linked = linked(null)
+        if (default.isEmpty() && cards.none { it.inContacts && it.contactsAccount.isNotEmpty() } && linked.isEmpty()) return null
         var added = 0; var updated = 0; var removed = 0; var turnedOff = 0
+        val on = mutableSetOf<String>()
         for (c in cards.filter { it.inContacts }) {
-            val sum = summary(c)
-            val raw = linked[c.uid]
+            val account = target(c)
+            if (account.isEmpty()) continue
+            on += c.uid
+            val key = "$account|${summary(c)}"
+            val now = linked[c.uid]
             when {
-                raw == null && written.contains(c.uid) -> {
+                now == null && written.contains(c.uid) -> {
                     // この端末で入れたのに、連絡先アプリで消された：本人の操作に合わせてオフにする
                     written.edit().remove(c.uid).apply()
-                    repo.save(c.copy(inContacts = false)); turnedOff++
+                    repo.save(c.copy(inContacts = false)); turnedOff++; on -= c.uid
                 }
-                raw == null -> { insert(account, c); written.edit().putString(c.uid, sum).apply(); added++ }
-                written.getString(c.uid, null) != sum -> { update(raw, c); written.edit().putString(c.uid, sum).apply(); updated++ }
+                now == null -> { insert(account, c); written.edit().putString(c.uid, key).apply(); added++ }
+                // 入れる先を変えた：前のアカウントから消して、新しいほうへ入れる
+                now.second != account -> { delete(now.first); insert(account, c); written.edit().putString(c.uid, key).apply(); updated++ }
+                written.getString(c.uid, null) != key -> { update(now.first, c); written.edit().putString(c.uid, key).apply(); updated++ }
             }
         }
-        val on = cards.filter { it.inContacts }.map { it.uid }.toSet()
-        for ((uid, raw) in linked) if (uid !in on) { delete(raw); removed++ }
+        for ((uid, raw) in linked) if (uid !in on) { delete(raw.first); removed++ }
         written.all.keys.filter { it !in on }.forEach { written.edit().remove(it).apply() }
         return Result(added, updated, removed, turnedOff)
     }
 
-    /** アカウントを変えるとき：前のアカウントから、このアプリが入れた連絡先を全部消す */
-    fun removeAll(account: String): Int {
+    /** アカウントを変えるとき：前のアカウントから、このアプリが入れた連絡先（入れる先を選んでいない名刺の分）を全部消す */
+    suspend fun removeAll(account: String): Int {
         if (account.isEmpty() || !allowed()) return 0
-        val linked = linked(account)
-        linked.values.forEach { delete(it) }
-        written.edit().clear().apply()
+        val chosen = repo.getAll().filter { it.contactsAccount == account }.map { it.uid }.toSet()
+        val linked = linked(account).filterKeys { it !in chosen }
+        linked.values.forEach { delete(it.first) }
+        linked.keys.forEach { written.edit().remove(it).apply() }
         return linked.size
     }
 
-    /** このアプリが入れた連絡先（uid → RawContact の ID）。消された印のものは除く */
-    private fun linked(account: String): Map<String, Long> {
-        val out = mutableMapOf<String, Long>()
+    /** 入れられる先（端末にある Google アカウント） */
+    fun accounts(): List<String> {
+        val out = sortedSetOf<String>()
+        runCatching {
+            android.accounts.AccountManager.get(context).getAccountsByType(GOOGLE).forEach { out += it.name }
+        }
+        if (allowed()) {
+            context.contentResolver.query(Groups.CONTENT_URI, arrayOf(Groups.ACCOUNT_NAME), "${Groups.ACCOUNT_TYPE} = ?", arrayOf(GOOGLE), null)
+                ?.use { c -> while (c.moveToNext()) c.getString(0)?.takeIf { it.isNotEmpty() }?.let { out += it } }
+        }
+        return out.toList()
+    }
+
+    /** このアプリが入れた連絡先（uid → RawContact の ID とアカウント）。account が null なら全部の Google アカウント。消された印のものは除く */
+    private fun linked(account: String?): Map<String, Pair<Long, String>> {
+        val out = mutableMapOf<String, Pair<Long, String>>()
+        val sel = StringBuilder("${Data.MIMETYPE} = ? AND ${RawContacts.ACCOUNT_TYPE} = ? AND ${Note.NOTE} LIKE ?")
+        val args = mutableListOf(Note.CONTENT_ITEM_TYPE, GOOGLE, "%[meishi:%")
+        if (account != null) { sel.append(" AND ${RawContacts.ACCOUNT_NAME} = ?"); args += account }
         context.contentResolver.query(
-            Data.CONTENT_URI, arrayOf(Data.RAW_CONTACT_ID, Note.NOTE),
-            "${Data.MIMETYPE} = ? AND ${RawContacts.ACCOUNT_TYPE} = ? AND ${RawContacts.ACCOUNT_NAME} = ? AND ${Note.NOTE} LIKE ?",
-            arrayOf(Note.CONTENT_ITEM_TYPE, GOOGLE, account, "%[meishi:%"), null,
+            Data.CONTENT_URI, arrayOf(Data.RAW_CONTACT_ID, Note.NOTE, RawContacts.ACCOUNT_NAME), sel.toString(), args.toTypedArray(), null,
         )?.use { c ->
             while (c.moveToNext()) {
                 val uid = MARK.find(c.getString(1).orEmpty())?.groupValues?.get(1) ?: continue
-                out[uid] = c.getLong(0)
+                out[uid] = c.getLong(0) to c.getString(2).orEmpty()
             }
         }
         if (out.isEmpty()) return out
@@ -93,9 +116,9 @@ class ContactsSync(private val context: Context) {
         val alive = mutableSetOf<Long>()
         context.contentResolver.query(
             RawContacts.CONTENT_URI, arrayOf(RawContacts._ID),
-            "${RawContacts._ID} IN (${out.values.joinToString(",")}) AND ${RawContacts.DELETED} = 0", null, null,
+            "${RawContacts._ID} IN (${out.values.joinToString(",") { it.first.toString() }}) AND ${RawContacts.DELETED} = 0", null, null,
         )?.use { c -> while (c.moveToNext()) alive += c.getLong(0) }
-        return out.filterValues { it in alive }
+        return out.filterValues { it.first in alive }
     }
 
     private fun insert(account: String, c: Card) {
@@ -176,7 +199,7 @@ class ContactsSync(private val context: Context) {
 
     companion object {
         const val GOOGLE = "com.google"
-        private val MARK = Regex("""\[meishi:([^\]\s]+)]""")
+        val MARK = Regex("""\[meishi:([^\]\s]+)]""")
         private val MANAGED = arrayOf(
             StructuredName.CONTENT_ITEM_TYPE, Organization.CONTENT_ITEM_TYPE, Phone.CONTENT_ITEM_TYPE, Email.CONTENT_ITEM_TYPE,
             StructuredPostal.CONTENT_ITEM_TYPE, Website.CONTENT_ITEM_TYPE, Note.CONTENT_ITEM_TYPE,

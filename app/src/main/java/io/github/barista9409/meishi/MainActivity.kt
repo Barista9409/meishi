@@ -62,6 +62,7 @@ class MainActivity : FragmentActivity() {
     private var locked by mutableStateOf(false)
     private var pendingUpdate by mutableStateOf<UpdateInfo?>(null)
     private var openUpdate by mutableStateOf(false)
+    private var openChanges by mutableStateOf(false)
     private var backgroundSince = 0L
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -70,6 +71,7 @@ class MainActivity : FragmentActivity() {
         applySecurity()
         locked = vm.settings.appLock && savedInstanceState == null
         openUpdate = intent.getBooleanExtra(EXTRA_OPEN_UPDATE, false)
+        openChanges = intent.getBooleanExtra(EXTRA_OPEN_CHANGES, false)
         pendingUpdate = Updater(this).pending()
         askNotificationPermission()
         checkUpdateOnStart()
@@ -85,6 +87,7 @@ class MainActivity : FragmentActivity() {
     private fun AppNav() {
         val nav = rememberNavController()
         LaunchedEffect(openUpdate) { if (openUpdate) { nav.navigate("settings"); openUpdate = false } }
+        LaunchedEffect(openChanges) { if (openChanges) { nav.navigate("changes"); openChanges = false } }
         NavHost(nav, startDestination = "list") {
             composable("list") {
                 // 下のタブ：名刺と連絡先
@@ -153,8 +156,10 @@ class MainActivity : FragmentActivity() {
                     vm, onBack = { nav.popBackStack() }, onImport = { nav.navigate("import") }, onWantedly = { nav.navigate("wantedly") }, onWantedlyDelete = { nav.navigate("wantedly-delete") },
                     onGuide = { nav.navigate(if (it) "guide-ai" else "guide-share") },
                     onSecurityChanged = ::applySecurity, onUpdateFound = { pendingUpdate = it },
+                    onChanges = { nav.navigate("changes") },
                 )
             }
+            composable("changes") { io.github.barista9409.meishi.ui.ChangesScreen(onBack = { nav.popBackStack() }) }
             composable("guide-share") { io.github.barista9409.meishi.ui.GuideScreen(ai = false, onBack = { nav.popBackStack() }) }
             composable("guide-ai") { io.github.barista9409.meishi.ui.GuideScreen(ai = true, onBack = { nav.popBackStack() }) }
             composable("import") { ImportScreen(vm, onBack = { nav.popBackStack() }) }
@@ -209,6 +214,7 @@ class MainActivity : FragmentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         if (intent.getBooleanExtra(EXTRA_OPEN_UPDATE, false)) openUpdate = true
+        if (intent.getBooleanExtra(EXTRA_OPEN_CHANGES, false)) openChanges = true
     }
 
     private fun askNotificationPermission() {
@@ -230,5 +236,5 @@ class MainActivity : FragmentActivity() {
         lifecycleScope.launch { runCatching { pendingUpdate = Updater(this@MainActivity).check() } }
     }
 
-    companion object { const val EXTRA_OPEN_UPDATE = "open_update" }
+    companion object { const val EXTRA_OPEN_UPDATE = "open_update"; const val EXTRA_OPEN_CHANGES = "open_changes" }
 }

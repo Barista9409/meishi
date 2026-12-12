@@ -48,6 +48,10 @@ class Settings(context: Context) {
     var listHtmlUri: String
         get() = p.getString("list_html_uri", "").orEmpty()
         set(v) = p.edit { putString("list_html_uri", v) }
+    /** バックアップ（zip と名刺一覧）に、端末の全アカウントの連絡先も入れる */
+    var backupContacts: Boolean
+        get() = p.getBoolean("backup_contacts", true)
+        set(v) = p.edit { putBoolean("backup_contacts", v) }
     var autoBackupDaily: Boolean
         get() = p.getBoolean("auto_backup_daily", true)
         set(v) = p.edit { putBoolean("auto_backup_daily", v) }

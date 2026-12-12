@@ -68,7 +68,7 @@ import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit, onImport: () -> Unit, onWantedly: () -> Unit, onWantedlyDelete: () -> Unit, onGuide: (ai: Boolean) -> Unit, onSecurityChanged: () -> Unit, onUpdateFound: (UpdateInfo?) -> Unit) {
+fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit, onImport: () -> Unit, onWantedly: () -> Unit, onWantedlyDelete: () -> Unit, onGuide: (ai: Boolean) -> Unit, onSecurityChanged: () -> Unit, onUpdateFound: (UpdateInfo?) -> Unit, onChanges: () -> Unit = {}) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val settings = vm.settings
@@ -79,6 +79,8 @@ fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit, onImport: () -> Unit, 
     var syncRepo by remember { mutableStateOf(sync.repo) }
     var syncResult by remember { mutableStateOf(sync.lastResult) }
     var syncEdit by remember { mutableStateOf(false) }
+    var syncContacts by remember { mutableStateOf(sync.syncContacts) }
+    var backupContacts by remember { mutableStateOf(settings.backupContacts) }
     // 押してから同期が始まるまでの間（始まったら SyncWorker.status に進み具合が入る）
     var syncing by remember { mutableStateOf(false) }
     var syncStatus by remember { mutableStateOf(io.github.barista9409.meishi.sync.SyncWorker.status) }
@@ -236,7 +238,7 @@ fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit, onImport: () -> Unit, 
     }
     val contactsPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { res ->
         contactsAllowed = res.values.all { it }
-        if (contactsAllowed) contactsNow()
+        if (contactsAllowed) { contactsNow(); io.github.barista9409.meishi.sync.SyncWorker.runNow(ctx) }
         else dialog = "連絡先の許可がないため入れられません。端末の設定の「アプリ → 名刺と連絡先 → 権限」で「連絡先」を許可してください"
     }
     val chooseAccount = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
@@ -322,6 +324,16 @@ fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit, onImport: () -> Unit, 
                         syncing = true; io.github.barista9409.meishi.sync.SyncWorker.runNow(ctx)
                     }
                 }
+                Section("連絡先")
+                SwitchRow(
+                    "全アカウントの連絡先も同期する",
+                    "端末の連絡先（Google アカウントごと・端末）を contacts/ に置きます。AI が直した・足した・消した連絡先は端末にも入ります（通話の記録と SMS は送りません）",
+                    syncContacts,
+                ) { syncContacts = it; sync.syncContacts = it; if (it) io.github.barista9409.meishi.sync.SyncWorker.runNow(ctx) }
+                if (syncContacts && !contactsAllowed) {
+                    ClickRow("連絡先の許可をもらう", "許可がないと連絡先は同期しません") { contactsPermission.launch(io.github.barista9409.meishi.contacts.ContactsSync.PERMISSIONS) }
+                }
+                ClickRow("最近の変更", "GitHub（AI など）から受け取って入れた名刺と連絡先の変更。30日のあいだは元に戻せます", onChanges)
                 Section("AI")
                 ClickRow("AI と使う（Claude・ChatGPT）", "名刺の写真から登録・読み取りの直し・整理を AI に頼む手引き") { onGuide(true) }
             }
@@ -346,12 +358,16 @@ fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit, onImport: () -> Unit, 
                     SwitchRow("毎日自動で保存する", "1日1回、同じファイルに上書きします。電池が少ないときは待ちます。名刺一覧は、名刺を変えるとすぐ書き直します", backupDaily) {
                         backupDaily = it; settings.autoBackupDaily = it; io.github.barista9409.meishi.backup.BackupWorker.schedule(ctx)
                     }
+                    SwitchRow("全アカウントの連絡先も入れる", "名刺一覧に「連絡先」タブを足し、データ（zip）にアカウントごとの vCard を入れます（連絡先の許可があるときだけ。写真は入れません）", backupContacts) {
+                        backupContacts = it; settings.backupContacts = it
+                        if (it && !contactsAllowed) contactsPermission.launch(io.github.barista9409.meishi.contacts.ContactsSync.PERMISSIONS)
+                    }
                     ClickRow("今すぐ保存", backupResult.ifEmpty { null }) { backupNow() }
                 }
                 if (listPlace != null) {
                     Note(
                         "パソコンで見るとき：ドライブの画面では HTML をそのまま開けないので、名刺一覧.html をダウンロードしてブラウザで開きます（パソコン版ドライブを入れていれば、そのフォルダからダブルクリックで開けます）。" +
-                            "名刺の情報と画像がすべて入っているので、人に共有しないでください",
+                            "名刺の情報と画像（入れる設定なら連絡先も）がすべて入っているので、人に共有しないでください",
                     )
                 }
 
@@ -387,6 +403,7 @@ fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit, onImport: () -> Unit, 
                     }
                     ClickRow("連絡先に入れている人：$contactsCount 人", "名刺の一覧の「連絡先」で絞り込めます", ) {}
                     ClickRow("今すぐ連絡先を合わせる", contactsResult.ifEmpty { "名刺を変えると数秒あとに自動で合わせます" }) { contactsNow() }
+                    ClickRow("名刺ごとの入れる先", "名刺の詳細で、名刺ごとに別のアカウントを選べます（選ばなければこのアカウント）") {}
                     if (contactsCount > 0) ClickRow("すべての名刺をオフにする", "このアプリが入れた連絡先を全部はずします（名刺は消えません）") { confirmUnlinkAll = true }
                 }
             }

@@ -23,5 +23,10 @@ class SyncSettings(context: Context) {
         get() = p.getString("last_result", "").orEmpty()
         set(v) = p.edit { putString("last_result", v) }
 
+    /** 端末の全アカウントの連絡先も同期する（連絡先の許可があるときだけ） */
+    var syncContacts: Boolean
+        get() = p.getBoolean("sync_contacts", true)
+        set(v) = p.edit { putBoolean("sync_contacts", v) }
+
     val configured: Boolean get() = repo.contains('/') && token.isNotEmpty()
 }

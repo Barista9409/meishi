@@ -82,6 +82,26 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material.icons.automirrored.filled.ArrowBackIos
+import androidx.compose.material.icons.filled.Cancel
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.launch
 import coil.compose.AsyncImage
 import io.github.barista9409.meishi.contacts.ContactsReader
 import io.github.barista9409.meishi.contacts.ContactsReader.Account
@@ -90,9 +110,29 @@ import io.github.barista9409.meishi.data.Normalizer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-/** アカウントごとの色（並んだ順に使う。端末だけの連絡先は灰色） */
-private val ACCOUNT_COLORS = listOf(Color(0xFF2E7BB8), Color(0xFFE8590C), Color(0xFF7B4FB8), Color(0xFF1F8A5B), Color(0xFFC2185B), Color(0xFF8D6E00))
-private val DEVICE_COLOR = Color(0xFF7A8B9C)
+/** iPhone の連絡先に近い色（明るいとき・暗いとき） */
+private class Ios(dark: Boolean) {
+    val bg = if (dark) Color.Black else Color.White
+    val grouped = if (dark) Color.Black else Color(0xFFF2F2F7)
+    val card = if (dark) Color(0xFF1C1C1E) else Color.White
+    val label = if (dark) Color.White else Color.Black
+    val sub = if (dark) Color(0x99EBEBF5) else Color(0x993C3C43)
+    val line = if (dark) Color(0xFF38383A) else Color(0xFFC6C6C8)
+    val fill = if (dark) Color(0x3D767680) else Color(0x1F767680)
+    val blue = if (dark) Color(0xFF0A84FF) else Color(0xFF007AFF)
+    val avatarTop = if (dark) Color(0xFF7D828C) else Color(0xFFA5ABB6)
+    val avatarBottom = if (dark) Color(0xFF5E636B) else Color(0xFF858A94)
+}
+
+@Composable
+private fun ios(): Ios {
+    val dark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    return remember(dark) { Ios(dark) }
+}
+
+/** アカウントごとの小さな点の色（並んだ順に使う。端末だけの連絡先は灰色） */
+private val ACCOUNT_COLORS = listOf(Color(0xFF007AFF), Color(0xFFFF9500), Color(0xFFAF52DE), Color(0xFF34C759), Color(0xFFFF2D55), Color(0xFF5AC8FA))
+private val DEVICE_COLOR = Color(0xFF8E8E93)
 
 private fun colorOf(a: Account?, all: List<Account>): Color =
     if (a == null || a.isDevice) DEVICE_COLOR else ACCOUNT_COLORS[all.filter { !it.isDevice }.indexOf(a).coerceAtLeast(0) % ACCOUNT_COLORS.size]
@@ -114,71 +154,104 @@ private fun rememberContacts(): Pair<List<Person>?, () -> Unit> {
     return people to { version++ }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun ContactsScreen(onOpen: (Long) -> Unit, onOpenCard: (String) -> Unit, onSettings: () -> Unit) {
-    val ctx = LocalContext.current
+    val c = ios()
     val (people, reload) = rememberContacts()
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { reload() }
     var query by rememberSaveable { mutableStateOf("") }
     var accountKey by rememberSaveable { mutableStateOf<String?>(null) }
     var starredOnly by rememberSaveable { mutableStateOf(false) }
+    val listState = rememberLazyListState()
+    val scope = rememberCoroutineScope()
 
-    Scaffold(topBar = {
-        TopAppBar(title = { Text("連絡先") }, actions = { IconButton(onClick = onSettings) { Icon(Icons.Default.Settings, "設定") } })
-    }) { pad ->
-        Column(Modifier.fillMaxSize().padding(pad)) {
-            if (people == null) {
-                Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text("端末の連絡先を、アカウントを切り替えて見たり、所属先やメールで探したりできます。", style = MaterialTheme.typography.bodyLarge)
-                    Spacer(Modifier.height(8.dp))
-                    Text("見るために、連絡先の許可が要ります。このアプリは連絡先を外へ送りません。", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Spacer(Modifier.height(16.dp))
-                    Button(onClick = { permission.launch(android.Manifest.permission.READ_CONTACTS) }) { Text("連絡先の許可をもらう") }
-                }
-                return@Column
+    Column(Modifier.fillMaxSize().background(c.bg).statusBarsPadding()) {
+        // 上：設定と大きな見出し
+        Row(Modifier.fillMaxWidth().height(44.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Spacer(Modifier.weight(1f))
+            IconButton(onClick = onSettings) { Icon(Icons.Default.Settings, "設定", tint = c.blue) }
+        }
+        Text("連絡先", Modifier.padding(horizontal = 16.dp), fontSize = 34.sp, fontWeight = FontWeight.Bold, color = c.label)
+        if (people == null) {
+            Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
+                Text("端末の連絡先を、アカウントを切り替えて見たり、所属先やメールで探したりできます。", color = c.label, fontSize = 17.sp)
+                Spacer(Modifier.height(8.dp))
+                Text("見るために、連絡先の許可が要ります。", color = c.sub, fontSize = 15.sp)
+                Spacer(Modifier.height(16.dp))
+                Text("連絡先の許可をもらう", Modifier.clip(RoundedCornerShape(12.dp)).background(c.blue)
+                    .clickable { permission.launch(android.Manifest.permission.READ_CONTACTS) }.padding(horizontal = 20.dp, vertical = 12.dp),
+                    color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
             }
-            val accounts = remember(people) {
-                people.flatMap { it.accounts }.distinct().sortedWith(compareBy<Account> { it.isDevice }.thenBy { it.label })
+            return@Column
+        }
+        val accounts = remember(people) {
+            people.flatMap { it.accounts }.distinct().sortedWith(compareBy<Account> { it.isDevice }.thenBy { it.label })
+        }
+        val terms = Normalizer.queryTerms(query)
+        val shown = remember(people, query, accountKey, starredOnly) {
+            people.filter { p ->
+                (accountKey == null || p.accounts.any { it.key == accountKey }) &&
+                    (!starredOnly || p.starred) &&
+                    (terms.isEmpty() || terms.all { p.search.contains(it) })
             }
-            val terms = Normalizer.queryTerms(query)
-            val shown = remember(people, query, accountKey, starredOnly) {
-                people.filter { p ->
-                    (accountKey == null || p.accounts.any { it.key == accountKey }) &&
-                        (!starredOnly || p.starred) &&
-                        (terms.isEmpty() || terms.all { p.search.contains(it) })
-                }
+        }
+        // 検索（灰色の角丸）
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp).height(36.dp).clip(RoundedCornerShape(10.dp)).background(c.fill).padding(horizontal = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(Icons.Default.Search, null, Modifier.size(20.dp), tint = c.sub)
+            Spacer(Modifier.width(6.dp))
+            Box(Modifier.weight(1f)) {
+                if (query.isEmpty()) Text("検索（名前・所属先・電話・メール）", color = c.sub, fontSize = 17.sp, maxLines = 1)
+                BasicTextField(query, { query = it }, singleLine = true, textStyle = TextStyle(color = c.label, fontSize = 17.sp),
+                    cursorBrush = SolidColor(c.blue), modifier = Modifier.fillMaxWidth())
             }
-            OutlinedTextField(
-                query, { query = it }, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
-                placeholder = { Text("名前・所属先・電話・メールで探す") }, singleLine = true,
-                leadingIcon = { Icon(Icons.Default.Search, null) },
-                trailingIcon = { if (query.isNotEmpty()) IconButton(onClick = { query = "" }) { Icon(Icons.Default.Clear, "消す") } },
-                shape = MaterialTheme.shapes.extraLarge,
-            )
-            // アカウントの切り替え
-            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(accountKey == null, onClick = { accountKey = null }, label = { Text("すべて ${people.size}") })
-                accounts.forEach { a ->
-                    val n = people.count { p -> p.accounts.any { it.key == a.key } }
-                    FilterChip(accountKey == a.key, onClick = { accountKey = if (accountKey == a.key) null else a.key }, label = { Text("${a.label} $n") },
-                        leadingIcon = { Box(Modifier.size(10.dp).clip(CircleShape).background(colorOf(a, accounts))) })
-                }
-                FilterChip(starredOnly, onClick = { starredOnly = !starredOnly }, label = { Text("お気に入り") },
-                    leadingIcon = { Icon(Icons.Default.Star, null, Modifier.size(18.dp)) })
+            if (query.isNotEmpty()) Icon(Icons.Default.Cancel, "消す", Modifier.size(18.dp).clickable { query = "" }, tint = c.sub)
+        }
+        // アカウントの切り替え（選んだものだけ青）
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 2.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Pill("すべて ${people.size}", accountKey == null, c) { accountKey = null }
+            accounts.forEach { a ->
+                val n = people.count { p -> p.accounts.any { it.key == a.key } }
+                Pill("${a.label} $n", accountKey == a.key, c, dot = colorOf(a, accounts)) { accountKey = if (accountKey == a.key) null else a.key }
             }
-            if (shown.isEmpty()) {
-                Text(if (people.isEmpty()) "連絡先がありません" else "見つかりませんでした", Modifier.padding(24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                return@Column
-            }
-            val groups = remember(shown) { shown.groupBy { Normalizer.indexLabel(it.sortKey) } }
-            LazyColumn(contentPadding = PaddingValues(bottom = 96.dp)) {
+            Pill("★ お気に入り", starredOnly, c) { starredOnly = !starredOnly }
+        }
+        if (shown.isEmpty()) {
+            Text(if (people.isEmpty()) "連絡先がありません" else "見つかりませんでした", Modifier.fillMaxWidth().padding(32.dp), color = c.sub, fontSize = 17.sp, textAlign = TextAlign.Center)
+            return@Column
+        }
+        val groups = remember(shown) { shown.groupBy { Normalizer.indexLabel(it.sortKey) }.toList() }
+        // 見出しの位置（右の索引で飛ぶ先）
+        val headerIndex = remember(groups) {
+            var i = 0
+            groups.map { (h, list) -> (h to i).also { i += 1 + list.size } }
+        }
+        Box(Modifier.fillMaxSize()) {
+            LazyColumn(state = listState, contentPadding = PaddingValues(bottom = 96.dp)) {
                 groups.forEach { (header, list) ->
-                    item(key = "h_$header") {
-                        Text(header, Modifier.fillMaxWidth().padding(start = 16.dp, top = 14.dp, bottom = 2.dp),
-                            style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    stickyHeader(key = "h_$header") {
+                        Text(header, Modifier.fillMaxWidth().background(c.bg).padding(start = 16.dp, top = 6.dp, bottom = 4.dp),
+                            fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = c.sub)
                     }
-                    items(list, key = { it.id }) { p -> PersonRow(p, accounts, { onOpen(p.id) }, p.cardUid?.let { u -> { onOpenCard(u) } }) }
+                    itemsIndexed(list, key = { _, p -> p.id }) { i, p ->
+                        PersonRow(p, accounts, c, last = i == list.lastIndex, { onOpen(p.id) }, p.cardUid?.let { u -> { onOpenCard(u) } })
+                    }
+                }
+                item(key = "count") {
+                    Text("${shown.size}件の連絡先", Modifier.fillMaxWidth().padding(vertical = 16.dp), color = c.sub, fontSize = 15.sp, textAlign = TextAlign.Center)
+                }
+            }
+            // 右の索引（押すとその見出しへ）
+            if (groups.size > 3) Column(
+                Modifier.align(Alignment.CenterEnd).padding(end = 2.dp, bottom = 96.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                headerIndex.forEach { (h, at) ->
+                    Text(h, Modifier.clickable { scope.launch { listState.scrollToItem(at) } }.padding(horizontal = 6.dp, vertical = 1.dp),
+                        color = c.blue, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                 }
             }
         }
@@ -186,37 +259,56 @@ fun ContactsScreen(onOpen: (Long) -> Unit, onOpenCard: (String) -> Unit, onSetti
 }
 
 @Composable
-private fun Avatar(p: Person, accounts: List<Account>, size: Int) {
-    Box(Modifier.size(size.dp).clip(CircleShape).background(colorOf(p.accounts.firstOrNull { !it.isDevice } ?: p.accounts.firstOrNull(), accounts)), contentAlignment = Alignment.Center) {
-        Text(p.name.take(1).ifEmpty { "?" }, color = Color.White, fontWeight = FontWeight.Bold, style = if (size > 50) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.titleMedium)
+private fun Pill(text: String, on: Boolean, c: Ios, dot: Color? = null, onClick: () -> Unit) {
+    Row(
+        Modifier.clip(RoundedCornerShape(50)).background(if (on) c.blue else c.fill).clickable(onClick = onClick).padding(horizontal = 12.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        dot?.let { Box(Modifier.size(8.dp).clip(CircleShape).background(if (on) Color.White else it)); Spacer(Modifier.width(6.dp)) }
+        Text(text, color = if (on) Color.White else c.label, fontSize = 15.sp, maxLines = 1)
+    }
+}
+
+/** 丸い顔：写真がなければ灰色のグラデーションに頭の文字 */
+@Composable
+private fun Avatar(p: Person, c: Ios, size: Int) {
+    Box(
+        Modifier.size(size.dp).clip(CircleShape).background(Brush.verticalGradient(listOf(c.avatarTop, c.avatarBottom))),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(p.name.take(1).ifEmpty { "?" }, color = Color.White, fontWeight = FontWeight.Medium, fontSize = (size * 0.42f).sp)
         p.photo?.let { AsyncImage(Uri.parse(it), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
     }
 }
 
+/** 一覧の1行：名前（姓を太く）だけ。右にアカウントの点と、名刺があれば「名刺」 */
 @Composable
-private fun PersonRow(p: Person, accounts: List<Account>, onClick: () -> Unit, onCard: (() -> Unit)?) {
-    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Avatar(p, accounts, 44)
-        Spacer(Modifier.width(14.dp))
-        Column(Modifier.weight(1f)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(p.name.ifEmpty { "（名前なし）" }, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, false))
-                if (p.starred) Icon(Icons.Default.Star, "お気に入り", Modifier.size(16.dp).padding(start = 2.dp), tint = Color(0xFFF2B01E))
-                // どのアカウントに入っているか（色の点）
-                p.accounts.forEach { a -> Box(Modifier.padding(start = 4.dp).size(7.dp).clip(CircleShape).background(colorOf(a, accounts))) }
-            }
-            val sub = p.company.ifBlank { p.phone.ifBlank { p.email } }
-            if (sub.isNotBlank()) Text(sub, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+private fun PersonRow(p: Person, accounts: List<Account>, c: Ios, last: Boolean, onClick: () -> Unit, onCard: (() -> Unit)?) {
+    Column(Modifier.fillMaxWidth().clickable(onClick = onClick)) {
+        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 28.dp).height(44.dp), verticalAlignment = Alignment.CenterVertically) {
+            val name = p.name.ifEmpty { p.company.ifEmpty { p.phone.ifEmpty { "（名前なし）" } } }
+            val parts = name.split(Regex("[ 　]"), limit = 2)
+            Text(
+                buildAnnotatedString {
+                    withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) { append(parts[0]) }
+                    if (parts.size > 1) append(" " + parts[1])
+                },
+                Modifier.weight(1f), color = c.label, fontSize = 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
+            if (p.starred) Icon(Icons.Default.Star, "お気に入り", Modifier.size(14.dp), tint = c.sub)
+            if (accounts.size > 1) p.accounts.forEach { a -> Box(Modifier.padding(start = 4.dp).size(6.dp).clip(CircleShape).background(colorOf(a, accounts))) }
+            if (onCard != null) Text("名刺", Modifier.padding(start = 8.dp).clip(RoundedCornerShape(6.dp)).clickable(onClick = onCard).padding(horizontal = 4.dp, vertical = 2.dp),
+                color = c.blue, fontSize = 15.sp)
         }
-        if (onCard != null) IconButton(onClick = onCard) { Icon(Icons.Default.Badge, "名刺を見る", tint = MaterialTheme.colorScheme.primary) }
+        if (!last) Box(Modifier.fillMaxWidth().padding(start = 16.dp).height(0.5.dp).background(c.line))
     }
 }
 
 /** 連絡先の詳細。電話・SMS・メールは端末のアプリに渡す。細かい編集は端末の連絡先アプリで */
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun ContactDetailScreen(id: Long, onBack: () -> Unit, onOpenCard: (String) -> Unit) {
     val ctx = LocalContext.current
+    val c = ios()
     var version by remember { mutableIntStateOf(0) }
     var detail by remember { mutableStateOf<ContactsReader.Detail?>(null) }
     var loaded by remember { mutableStateOf(false) }
@@ -231,67 +323,80 @@ fun ContactDetailScreen(id: Long, onBack: () -> Unit, onOpenCard: (String) -> Un
         onDispose { ctx.contentResolver.unregisterContentObserver(obs) }
     }
     val d = detail
-    Scaffold(topBar = {
-        TopAppBar(
-            title = { },
-            navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "戻る") } },
-            actions = {
-                if (d != null) TextButton(onClick = { launch(ctx, Intent(Intent.ACTION_VIEW, ContactsReader.viewUri(d.person))) }) {
-                    Text("連絡先アプリで開く"); Spacer(Modifier.width(4.dp)); Icon(Icons.AutoMirrored.Filled.OpenInNew, null, Modifier.size(18.dp))
-                }
-            },
-        )
-    }) { pad ->
+    Column(Modifier.fillMaxSize().background(c.grouped).statusBarsPadding().navigationBarsPadding()) {
+        // 上：「< 連絡先」と「編集」（編集は端末の連絡先アプリで）
+        Row(Modifier.fillMaxWidth().height(44.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClick = onBack).padding(horizontal = 8.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBackIos, null, Modifier.size(20.dp), tint = c.blue)
+                Text("連絡先", color = c.blue, fontSize = 17.sp)
+            }
+            Spacer(Modifier.weight(1f))
+            if (d != null) Text("編集", Modifier.clip(RoundedCornerShape(8.dp)).clickable { launch(ctx, Intent(Intent.ACTION_EDIT, ContactsReader.viewUri(d.person))) }
+                .padding(horizontal = 16.dp, vertical = 6.dp), color = c.blue, fontSize = 17.sp)
+        }
         if (d == null) {
-            if (loaded) Text("この連絡先は見つかりませんでした（消されたかもしれません）", Modifier.padding(pad).padding(24.dp))
-            return@Scaffold
+            if (loaded) Text("この連絡先は見つかりませんでした（消されたかもしれません）", Modifier.padding(24.dp), color = c.sub)
+            return@Column
         }
         val p = d.person
-        val accounts = p.accounts
-        Column(Modifier.fillMaxSize().padding(pad).verticalScroll(rememberScrollState())) {
-            Column(Modifier.fillMaxWidth().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                Avatar(p, accounts, 88)
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 32.dp)) {
+            Column(Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Avatar(p, c, 96)
                 Spacer(Modifier.height(10.dp))
-                Text(p.name.ifEmpty { "（名前なし）" }, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-                if (d.nameKana.isNotBlank()) Text(d.nameKana, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(p.name.ifEmpty { "（名前なし）" }, color = c.label, fontSize = 28.sp, fontWeight = FontWeight.Normal, textAlign = TextAlign.Center,
+                    modifier = Modifier.padding(horizontal = 16.dp))
+                if (d.nameKana.isNotBlank()) Text(d.nameKana, color = c.sub, fontSize = 15.sp)
                 val org = listOf(p.company, d.department, d.title).filter { it.isNotBlank() }.joinToString("・")
-                if (org.isNotBlank()) Text(org, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text(accounts.joinToString("・") { it.label } + " の連絡先", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                if (org.isNotBlank()) Text(org, color = c.sub, fontSize = 15.sp, textAlign = TextAlign.Center, modifier = Modifier.padding(horizontal = 16.dp))
             }
-            // 連絡のボタン（端末のアプリに渡す）
+            // 連絡のボタン（白い角丸に青いアイコン）
             val numbers = d.phones.map { it.value }
-            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
-                Action(Icons.Default.Call, "通話", numbers.isNotEmpty()) { if (numbers.size == 1) dial(ctx, numbers[0]) else pick = "通話" to numbers }
-                Action(Icons.Default.Sms, "SMS", numbers.isNotEmpty()) { if (numbers.size == 1) sms(ctx, numbers[0]) else pick = "SMS" to numbers }
-                Action(Icons.Default.Email, "メール", d.emails.isNotEmpty()) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Action(Icons.Default.Sms, "メッセージ", numbers.isNotEmpty(), c) { if (numbers.size == 1) sms(ctx, numbers[0]) else pick = "SMS" to numbers }
+                Action(Icons.Default.Call, "発信", numbers.isNotEmpty(), c) { if (numbers.size == 1) dial(ctx, numbers[0]) else pick = "通話" to numbers }
+                Action(Icons.Default.Email, "メール", d.emails.isNotEmpty(), c) {
                     if (d.emails.size == 1) mail(ctx, d.emails[0].value) else pick = "メール" to d.emails.map { it.value }
                 }
-                if (p.cardUid != null) Action(Icons.Default.Badge, "名刺", true) { onOpenCard(p.cardUid) }
+                Action(Icons.Default.Badge, "名刺", p.cardUid != null, c) { p.cardUid?.let(onOpenCard) }
             }
-            Spacer(Modifier.height(8.dp))
-            d.phones.forEach { ItemRow(Icons.Default.Call, it.label, it.value, { dial(ctx, it.value) }, trailing = Icons.Default.Sms to { sms(ctx, it.value) }) }
-            d.emails.forEach { ItemRow(Icons.Default.Email, it.label, it.value, { mail(ctx, it.value) }) }
-            d.addresses.forEach { a -> ItemRow(Icons.Default.LocationOn, a.label, a.value, { launch(ctx, Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=" + Uri.encode(a.value)))) }) }
-            d.websites.forEach { w -> ItemRow(Icons.Default.Language, "ウェブサイト", w, { launch(ctx, Intent(Intent.ACTION_VIEW, Uri.parse(if (w.startsWith("http")) w else "https://$w"))) }) }
-            d.events.forEach { ItemRow(Icons.Default.Cake, it.label, it.value, null) }
-            if (d.note.isNotBlank()) ItemRow(Icons.AutoMirrored.Filled.Notes, "メモ", d.note, null)
-            Text(
-                "写真・着信音・ラベルなどの細かい編集は、右上の「連絡先アプリで開く」から行えます。",
-                Modifier.padding(16.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Spacer(Modifier.height(32.dp))
+            Spacer(Modifier.height(16.dp))
+            if (d.phones.isNotEmpty()) Group(c) {
+                d.phones.forEachIndexed { i, ph -> Field(ph.label, ph.value, c, blue = true, onClick = { dial(ctx, ph.value) }); if (i < d.phones.lastIndex) Divider(c) }
+            }
+            if (d.emails.isNotEmpty()) Group(c) {
+                d.emails.forEachIndexed { i, e -> Field(e.label, e.value, c, blue = true, onClick = { mail(ctx, e.value) }); if (i < d.emails.lastIndex) Divider(c) }
+            }
+            if (d.addresses.isNotEmpty()) Group(c) {
+                d.addresses.forEachIndexed { i, a ->
+                    Field(a.label, a.value, c, blue = true, onClick = { launch(ctx, Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=" + Uri.encode(a.value)))) })
+                    if (i < d.addresses.lastIndex) Divider(c)
+                }
+            }
+            if (d.websites.isNotEmpty()) Group(c) {
+                d.websites.forEachIndexed { i, w ->
+                    Field("ホームページ", w, c, blue = true, onClick = { launch(ctx, Intent(Intent.ACTION_VIEW, Uri.parse(if (w.startsWith("http")) w else "https://$w"))) })
+                    if (i < d.websites.lastIndex) Divider(c)
+                }
+            }
+            if (d.events.isNotEmpty()) Group(c) { d.events.forEachIndexed { i, e -> Field(e.label, e.value, c); if (i < d.events.lastIndex) Divider(c) } }
+            if (d.note.isNotBlank()) Group(c) { Field("メモ", d.note, c) }
+            Group(c) {
+                if (p.cardUid != null) { Link("名刺を見る", c) { onOpenCard(p.cardUid) }; Divider(c) }
+                Link("連絡先アプリで開く", c) { launch(ctx, Intent(Intent.ACTION_VIEW, ContactsReader.viewUri(p))) }
+            }
+            Text(p.accounts.joinToString("・") { it.label } + " の連絡先", Modifier.padding(horizontal = 32.dp, vertical = 4.dp), color = c.sub, fontSize = 13.sp)
         }
     }
     pick?.let { (what, list) ->
         AlertDialog(
             onDismissRequest = { pick = null },
-            title = { Text(when (what) { "通話" -> "どの番号に電話する？"; "SMS" -> "どの番号に SMS を送る？"; else -> "どのアドレスにメールする？" }) },
+            title = { Text(when (what) { "通話" -> "どの番号に電話する？"; "SMS" -> "どの番号にメッセージを送る？"; else -> "どのアドレスにメールする？" }) },
             text = {
                 Column { list.forEach { v ->
                     Text(v, Modifier.fillMaxWidth().clickable {
                         pick = null
                         when (what) { "通話" -> dial(ctx, v); "SMS" -> sms(ctx, v); else -> mail(ctx, v) }
-                    }.padding(vertical = 12.dp), style = MaterialTheme.typography.titleMedium)
+                    }.padding(vertical = 12.dp), style = MaterialTheme.typography.titleMedium, color = c.blue)
                 } }
             },
             confirmButton = { TextButton(onClick = { pick = null }) { Text("やめる") } },
@@ -300,30 +405,44 @@ fun ContactDetailScreen(id: Long, onBack: () -> Unit, onOpenCard: (String) -> Un
 }
 
 @Composable
-private fun Action(icon: ImageVector, label: String, enabled: Boolean, onClick: () -> Unit) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        FilledTonalIconButton(onClick = onClick, enabled = enabled, modifier = Modifier.size(56.dp)) { Icon(icon, label) }
-        Text(label, style = MaterialTheme.typography.labelMedium, color = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant)
+private fun RowScope.Action(icon: ImageVector, label: String, enabled: Boolean, c: Ios, onClick: () -> Unit) {
+    val tint = if (enabled) c.blue else c.sub.copy(alpha = 0.35f)
+    Column(
+        Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).background(c.card).clickable(enabled = enabled, onClick = onClick).padding(vertical = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Icon(icon, label, Modifier.size(24.dp), tint = tint)
+        Spacer(Modifier.height(2.dp))
+        Text(label, color = tint, fontSize = 12.sp, maxLines = 1)
     }
 }
 
+/** 白い角丸のまとまり */
+@Composable
+private fun Group(c: Ios, content: @Composable () -> Unit) {
+    Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp).fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(c.card)) { content() }
+}
+
+@Composable
+private fun Divider(c: Ios) { Box(Modifier.fillMaxWidth().padding(start = 16.dp).height(0.5.dp).background(c.line)) }
+
+/** 1項目：上に小さな種類、下に値（電話・メールなどは青） */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun ItemRow(icon: ImageVector, label: String, value: String, onClick: (() -> Unit)?, trailing: Pair<ImageVector, () -> Unit>? = null) {
+private fun Field(label: String, value: String, c: Ios, blue: Boolean = false, onClick: (() -> Unit)? = null) {
     val ctx = LocalContext.current
-    Row(
+    Column(
         Modifier.fillMaxWidth().combinedClickable(onClick = { onClick?.invoke() ?: copyText(ctx, label, value) }, onLongClick = { copyText(ctx, label, value) })
-            .padding(horizontal = 16.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
+            .padding(horizontal = 16.dp, vertical = 10.dp),
     ) {
-        Icon(icon, null, Modifier.size(22.dp), tint = MaterialTheme.colorScheme.primary)
-        Spacer(Modifier.width(16.dp))
-        Column(Modifier.weight(1f)) {
-            Text(value, style = MaterialTheme.typography.bodyLarge)
-            Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        trailing?.let { (ic, act) -> IconButton(onClick = act) { Icon(ic, "SMS", tint = MaterialTheme.colorScheme.primary) } }
+        Text(label, color = c.label, fontSize = 13.sp)
+        Text(value, color = if (blue) c.blue else c.label, fontSize = 17.sp)
     }
+}
+
+@Composable
+private fun Link(text: String, c: Ios, onClick: () -> Unit) {
+    Text(text, Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 12.dp), color = c.blue, fontSize = 17.sp)
 }
 
 private fun launch(ctx: Context, intent: Intent) {

@@ -44,9 +44,9 @@ header{position:sticky;top:0;background:var(--bg);z-index:5;padding:12px 12px 0}
 </style></head><body>
 <header>
  <label class="search"><svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><path d="M15.5 14h-.79l-.28-.27A6.47 6.47 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z"/></svg>
- <input id="q" type="search" placeholder="名刺を探す" autocomplete="off"></label>
+ <input id="q" type="search" placeholder="探す" autocomplete="off"></label>
  <div class="chips" id="chips"></div>
- <div class="tabs"><div class="tab on" data-t="c">名刺</div><div class="tab" data-t="g">所属先</div></div>
+ <div class="tabs"><div class="tab on" data-t="c">名刺</div><div class="tab" data-t="g">所属先</div><div class="tab" data-t="p">連絡先</div></div>
 </header>
 <div class="bar"><span id="cnt"></span><select id="sort"><option value="added">追加した順</option><option value="name">名前順</option><option value="company">所属先順</option></select></div>
 <main id="list"></main>
@@ -54,6 +54,7 @@ header{position:sticky;top:0;background:var(--bg);z-index:5;padding:12px 12px 0}
 <div id="z"><button class="ib" onclick="z.style.display='none'">✕</button><img id="zi"></div>
 <script>
 const CARDS=/*DATA*/[];
+const PEOPLE=/*PEOPLE*/[];
 const $=s=>document.querySelector(s);
 const norm=s=>(s||'').normalize('NFKC').toLowerCase().replace(/[ァ-ヶ]/g,c=>String.fromCharCode(c.charCodeAt(0)-0x60)).replace(/[\s\-‐ー－()（）]/g,'');
 const CORP=/株式会社|有限会社|合同会社|一般社団法人|公益社団法人|一般財団法人|公益財団法人|国立大学法人|独立行政法人|\(株\)|（株）|㈱/g;
@@ -61,7 +62,9 @@ CARDS.forEach(c=>{c._s=norm([c.name,c.nameKana,c.company,c.companyKana,c.departm
  const co=(c.company||'').replace(CORP,'').trim();const latin=/^[0-9A-Za-z０-９Ａ-Ｚａ-ｚ]/.test(co);
  c._ck=norm(latin||!c.companyKana?co:c.companyKana);c._nk=norm(c.nameKana||c.name)});
 const ls={get(k){try{return localStorage.getItem(k)}catch(e){return null}},set(k,v){try{localStorage.setItem(k,v)}catch(e){}}};
-let st={q:'',sort:ls.get('sort')||'added',tab:'c',company:null,fav:false,review:false};
+let st={q:'',sort:ls.get('sort')||'added',tab:'c',company:null,fav:false,review:false,acc:null};
+PEOPLE.forEach((p,i)=>{p.i=i;p._s=norm([p.n,p.k,p.o,p.g,p.m,...p.p.map(x=>x[1]),...p.e.map(x=>x[1])].join(' '))+p.p.map(x=>x[1].replace(/[^0-9]/g,'')).join(' ');p._k=norm(p.k||p.n)});
+const ACCS=[...new Set(PEOPLE.map(p=>p.a))];
 $('#sort').value=st.sort;
 const esc=s=>(s||'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const day=ms=>{const d=new Date(ms);return `${d.getFullYear()}/${d.getMonth()+1}/${d.getDate()}`};
@@ -76,11 +79,20 @@ function head(c){if(st.sort==='added')return day(c.metAt);if(st.sort==='company'
 function row(c){const sub=[c.company,c.title||c.department].filter(Boolean).join(', ');
  const av=c.thumb?`<div class="av" style="background-image:url(${c.thumb})"></div>`:`<div class="av">${esc((c.name||'?')[0])}</div>`;
  return `<div class="row" data-u="${c.uid}">${av}<div class="t"><div class="n">${esc(c.name||'（名前なし）')}${c.needsReview?'<span class="badge">要確認</span>':''}</div><div class="s">${esc(sub)}</div></div></div>`}
-function chips(){const r=CARDS.filter(c=>c.needsReview).length;
+function chips(){if(st.tab==='p'){$('#chips').innerHTML=`<button class="chip ${!st.acc?'on':''}" data-c="acc" data-a="">すべて</button>`+ACCS.map(a=>`<button class="chip ${st.acc===a?'on':''}" data-c="acc" data-a="${esc(a)}">${esc(a)}</button>`).join('');return}
+ const r=CARDS.filter(c=>c.needsReview).length;
  $('#chips').innerHTML=`<button class="chip ${st.fav?'on':''}" data-c="fav">★ お気に入り</button>`+(r?`<button class="chip ${st.review?'on':''}" data-c="review">要確認 ${r}</button>`:'')+(st.company?`<button class="chip on" data-c="co">${esc(st.company)} ✕</button>`:'')}
 function render(){chips();const l=sorted(filtered());
  document.querySelectorAll('.tab').forEach(t=>t.classList.toggle('on',t.dataset.t===st.tab));
  document.querySelectorAll('.tab')[0].textContent=`名刺 ${l.length}`;
+ const tp=document.querySelectorAll('.tab')[2];tp.style.display=PEOPLE.length?'':'none';tp.textContent=`連絡先 ${PEOPLE.length}`;
+ $('#sort').style.display=st.tab==='p'?'none':'';
+ if(st.tab==='p'){const terms=st.q.split(/\s+/).map(norm).filter(Boolean);
+  const pl=PEOPLE.filter(p=>(!st.acc||p.a===st.acc)&&terms.every(t=>p._s.includes(t))).sort((a,b)=>(!a._k)-(!b._k)||(a._k<b._k?-1:a._k>b._k?1:0));
+  $('#cnt').textContent=`${pl.length} 人`;let h='',last=null;
+  for(const p of pl){const x=(p.k||p.n||'#')[0].normalize('NFKC');if(x!==last){h+=`<div class="h">${esc(x)}</div>`;last=x}
+   h+=`<div class="row" data-p="${p.i}"><div class="av">${esc((p.n||'?')[0])}</div><div class="t"><div class="n">${esc(p.n)}${p.c?'<span class="badge">名刺</span>':''}</div><div class="s">${esc([p.o.split('\n')[0],ACCS.length>1?p.a:''].filter(Boolean).join(' ・ '))}</div></div></div>`}
+  $('#list').innerHTML=h||'<div class="empty">見つかりません</div>';return}
  if(st.tab==='g'){const m=new Map();l.forEach(c=>{const k=c.company||'（所属先なし）';if(!m.has(k))m.set(k,[]);m.get(k).push(c)});
   const g=[...m].sort((a,b)=>(a[0]==='（所属先なし）')-(b[0]==='（所属先なし）')||(a[1][0]._ck<b[1][0]._ck?-1:1));
   document.querySelectorAll('.tab')[1].textContent=`所属先 ${g.length}`;$('#cnt').textContent=`${g.length} 件`;
@@ -103,12 +115,22 @@ function open(u){const c=CARDS.find(x=>x.uid===u);if(!c)return;history.pushState
  const a=[...$('#d').querySelectorAll('.f a')].find(a=>a.textContent.endsWith('の名刺を見る'));
  if(a)a.onclick=e=>{e.preventDefault();history.back();st.company=c.company;st.tab='c';setTimeout(render,0)};
  $('#d').style.display='block';$('#d').scrollTop=0}
+function person(i){const p=PEOPLE[i];if(!p)return;history.pushState({p:i},'');
+ const many=(l,link)=>l.map(([k,v])=>f(k,v,link?link(v):'')).join('');
+ $('#d').innerHTML=`<div class="top"><button class="ib" onclick="history.back()">←</button></div>
+ <div class="big"><div class="n">${esc(p.n)}</div>${p.k?`<div class="s">${esc(p.k)}</div>`:''}<div class="s" style="margin-top:8px">${esc(p.o).replace(/\n/g,'<br>')}</div><div class="s">${esc(p.a)}</div></div>
+ ${many(p.p,tel)}${many(p.e,v=>'mailto:'+v)}${many(p.ad,v=>'https://maps.google.com/?q='+encodeURIComponent(v))}
+ ${p.w.map(u=>f('URL',u,u.startsWith('http')?u:'https://'+u)).join('')}${many(p.ev)}${f('ラベル',p.g)}${f('メモ',p.m)}
+ ${p.c&&CARDS.some(c=>c.uid===p.c)?f('名刺','名刺を見る','#'):''}`;
+ const a=[...$('#d').querySelectorAll('.f a')].find(a=>a.textContent==='名刺を見る');
+ if(a)a.onclick=e=>{e.preventDefault();history.back();setTimeout(()=>open(p.c),0)};
+ $('#d').style.display='block';$('#d').scrollTop=0}
 function zoom(s){$('#zi').src=s;$('#z').style.display='block'}
 window.onpopstate=()=>{$('#d').style.display='none'};
 $('#q').oninput=e=>{st.q=e.target.value;render()};
 $('#sort').onchange=e=>{st.sort=e.target.value;ls.set('sort',st.sort);render()};
 document.querySelector('.tabs').onclick=e=>{const t=e.target.closest('.tab');if(t){st.tab=t.dataset.t;render()}};
-$('#chips').onclick=e=>{const c=e.target.closest('.chip');if(!c)return;if(c.dataset.c==='fav')st.fav=!st.fav;else if(c.dataset.c==='review')st.review=!st.review;else st.company=null;render()};
-$('#list').onclick=e=>{const r=e.target.closest('.row');if(r)return open(r.dataset.u);const g=e.target.closest('.co');if(g){st.company=g.dataset.co;st.tab='c';render()}};
+$('#chips').onclick=e=>{const c=e.target.closest('.chip');if(!c)return;if(c.dataset.c==='acc'){st.acc=c.dataset.a||null;return render()}if(c.dataset.c==='fav')st.fav=!st.fav;else if(c.dataset.c==='review')st.review=!st.review;else st.company=null;render()};
+$('#list').onclick=e=>{const r=e.target.closest('.row');if(r)return r.dataset.p!==undefined?person(+r.dataset.p):open(r.dataset.u);const g=e.target.closest('.co');if(g){st.company=g.dataset.co;st.tab='c';render()}};
 render();
 </script></body></html>

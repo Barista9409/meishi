@@ -232,7 +232,9 @@ fun DetailScreen(vm: MainViewModel, id: Long, onBack: () -> Unit, onEdit: (Long)
                     }
                 }
                 // Google の連絡先に入れる（名刺ごと。最初はオフ）
-                val account = remember(c.inContacts) { io.github.barista9409.meishi.Settings(ctx).contactsAccount }
+                val defaultAccount = remember(c.inContacts) { io.github.barista9409.meishi.Settings(ctx).contactsAccount }
+                val account = c.contactsAccount.ifEmpty { defaultAccount }
+                var chooseAccount by remember { mutableStateOf(false) }
                 Row(
                     Modifier.fillMaxWidth().clickable {
                         if (c.inContacts) vm.save(c.copy(inContacts = false)) else contactsGate { vm.save(c.copy(inContacts = true)) }
@@ -250,6 +252,29 @@ fun DetailScreen(vm: MainViewModel, id: Long, onBack: () -> Unit, onEdit: (Long)
                         )
                     }
                     Switch(c.inContacts, { on -> if (!on) vm.save(c.copy(inContacts = false)) else contactsGate { vm.save(c.copy(inContacts = true)) } })
+                }
+                if (c.inContacts) {
+                    // 入れる先は名刺ごとに変えられる（選ばなければ設定のアカウント）
+                    TextButton(onClick = { chooseAccount = true }, modifier = Modifier.padding(start = 48.dp)) {
+                        Text("入れる先：${account.ifEmpty { "未設定" }}" + (if (c.contactsAccount.isEmpty()) "（設定のアカウント）" else "") + "　変える")
+                    }
+                }
+                if (chooseAccount) {
+                    val accounts = remember { io.github.barista9409.meishi.contacts.ContactsSync(ctx).accounts() }
+                    AlertDialog(
+                        onDismissRequest = { chooseAccount = false },
+                        title = { Text("入れる先の Google アカウント") },
+                        text = {
+                            Column {
+                                Text("この名刺だけの入れる先です。変えると、前のアカウントから消して入れ直します", style = MaterialTheme.typography.bodySmall)
+                                Spacer(Modifier.height(8.dp))
+                                fun pick(v: String) { chooseAccount = false; if (v != c.contactsAccount) vm.save(c.copy(contactsAccount = v)) }
+                                TextButton(onClick = { pick("") }) { Text((if (c.contactsAccount.isEmpty()) "● " else "") + "設定のアカウント（${defaultAccount.ifEmpty { "未設定" }}）") }
+                                accounts.forEach { a -> TextButton(onClick = { pick(a) }) { Text((if (c.contactsAccount == a) "● " else "") + a) } }
+                            }
+                        },
+                        confirmButton = { TextButton(onClick = { chooseAccount = false }) { Text("閉じる") } },
+                    )
                 }
                 Text(
                     "登録 ${formatDate(c.createdAt)}　更新 ${formatDate(c.updatedAt)}",

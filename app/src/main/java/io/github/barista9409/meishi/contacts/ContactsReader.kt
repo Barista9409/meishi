@@ -24,7 +24,7 @@ class ContactsReader(private val context: Context) {
     /** 連絡先のアカウント。type が null なら端末だけの連絡先 */
     data class Account(val type: String?, val name: String?) {
         val key: String get() = "${type.orEmpty()}/${name.orEmpty()}"
-        val isDevice: Boolean get() = name.isNullOrEmpty()
+        val isDevice: Boolean get() = name.isNullOrEmpty() || DeviceContacts.isLocal(type, name)
         /** 画面に出す名前 */
         val label: String get() = when {
             isDevice -> "端末"

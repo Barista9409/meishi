@@ -41,6 +41,7 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
             val engine = SyncEngine(context)
             val start = System.currentTimeMillis()
             val total = SyncEngine.Round()
+            val contacts = io.github.barista9409.meishi.contacts.ContactsRepoSync.Result()
             val time = { SimpleDateFormat("yyyy/MM/dd HH:mm", Locale.JAPAN).format(Date()) }
             status = "同期しています…"
             return try {
@@ -54,6 +55,11 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
                     }
                     total.pulled += r.pulled; total.pushed += r.pushed; total.deletedLocal += r.deletedLocal; total.deletedRemote += r.deletedRemote
                     total.more = r.more
+                    r.contacts?.let { c ->
+                        val t = contacts
+                        t.pushed += c.pushed; t.pulled += c.pulled; t.created += c.created; t.moved += c.moved
+                        t.deletedLocal += c.deletedLocal; t.deletedRemote += c.deletedRemote; t.pending = c.pending; t.skipped += c.skipped
+                    }
                     rounds++
                     if (!(r.more || dirty) || System.currentTimeMillis() - start > 7 * 60_000 || rounds >= 50) break
                 }
@@ -65,6 +71,15 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
                         total.deletedLocal.takeIf { it > 0 }?.let { "端末で削除 $it" }, total.deletedRemote.takeIf { it > 0 }?.let { "GitHub で削除 $it" },
                     )
                     if (parts.isNotEmpty()) append("（${parts.joinToString("・")}）")
+                    val c = contacts
+                    val cp = listOfNotNull(
+                        c.pulled.takeIf { it > 0 }?.let { "直した $it" }, c.created.takeIf { it > 0 }?.let { "足した $it" },
+                        c.moved.takeIf { it > 0 }?.let { "移した $it" }, c.deletedLocal.takeIf { it > 0 }?.let { "消した $it" },
+                    )
+                    if (cp.isNotEmpty()) append("。GitHub から連絡先を${cp.joinToString("・")}（「最近の変更」から戻せます）")
+                    if (c.pushed > 0) append("。連絡先を ${c.pushed} 件送りました")
+                    if (c.pending > 0) append("。GitHub で消された連絡先 ${c.pending} 件は、消してよいか確かめ待ちです")
+                    if (c.skipped > 0) append("。入れられなかった連絡先 ${c.skipped} 件（知らないフォルダなど）")
                     if (total.more) append("。続きはこのあと自動で行います")
                 }
                 if (total.more) WorkManager.getInstance(context).enqueueUniqueWork(MORE, ExistingWorkPolicy.KEEP,
