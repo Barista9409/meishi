@@ -196,7 +196,7 @@ fun ListScreen(
                     FilterChip(filter.reviewOnly, onClick = { vm.filter.value = filter.copy(reviewOnly = !filter.reviewOnly) }, label = { Text("要確認 $reviewCount") })
                 }
                 FilterChip(filter.favoritesOnly, onClick = { vm.filter.value = filter.copy(favoritesOnly = !filter.favoritesOnly) },
-                    label = { Text("お気に入り") }, leadingIcon = { Icon(Icons.Default.Star, null, Modifier.size(18.dp)) })
+                    label = { Text("ピン止め") }, leadingIcon = { Icon(Icons.Default.Star, null, Modifier.size(18.dp)) })
                 if (contactsCount > 0 || filter.contactsOnly) {
                     FilterChip(filter.contactsOnly, onClick = { vm.filter.value = filter.copy(contactsOnly = !filter.contactsOnly) },
                         label = { Text("連絡先 $contactsCount") }, leadingIcon = { Icon(Icons.Default.Contacts, null, Modifier.size(18.dp)) })
@@ -305,7 +305,7 @@ fun CardRow(card: Card, onOpen: (Long) -> Unit, onContacts: ((Card) -> Unit)? = 
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(card.displayName, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, false))
-                if (card.favorite) Icon(Icons.Default.Star, "お気に入り", Modifier.size(18.dp).padding(start = 2.dp), tint = Color(0xFFF2B01E))
+                if (card.favorite) Icon(Icons.Default.Star, "ピン止め", Modifier.size(18.dp).padding(start = 2.dp), tint = Color(0xFFF2B01E))
                 if (card.needsReview) { Spacer(Modifier.width(6.dp)); Badge(containerColor = MaterialTheme.colorScheme.tertiary) { Text("要確認") } }
             }
             val sub = affiliation(card)

@@ -113,7 +113,7 @@ fun DetailScreen(vm: MainViewModel, id: Long, onBack: () -> Unit, onEdit: (Long)
             navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "戻る") } },
             actions = {
                 IconButton(onClick = { vm.toggleFavorite(c) }) {
-                    if (c.favorite) Icon(Icons.Default.Star, "お気に入りを外す", tint = Color(0xFFF2B01E)) else Icon(Icons.Default.StarBorder, "お気に入り")
+                    if (c.favorite) Icon(Icons.Default.Star, "ピン止めを外す", tint = Color(0xFFF2B01E)) else Icon(Icons.Default.StarBorder, "ピン止め")
                 }
                 IconButton(onClick = { onEdit(c.id) }) { Icon(Icons.Default.Edit, "編集") }
                 Box {

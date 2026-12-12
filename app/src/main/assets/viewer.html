@@ -81,7 +81,7 @@ function row(c){const sub=[c.company,c.title||c.department].filter(Boolean).join
  return `<div class="row" data-u="${c.uid}">${av}<div class="t"><div class="n">${esc(c.name||'（名前なし）')}${c.needsReview?'<span class="badge">要確認</span>':''}</div><div class="s">${esc(sub)}</div></div></div>`}
 function chips(){if(st.tab==='p'){$('#chips').innerHTML=`<button class="chip ${!st.acc?'on':''}" data-c="acc" data-a="">すべて</button>`+ACCS.map(a=>`<button class="chip ${st.acc===a?'on':''}" data-c="acc" data-a="${esc(a)}">${esc(a)}</button>`).join('');return}
  const r=CARDS.filter(c=>c.needsReview).length;
- $('#chips').innerHTML=`<button class="chip ${st.fav?'on':''}" data-c="fav">★ お気に入り</button>`+(r?`<button class="chip ${st.review?'on':''}" data-c="review">要確認 ${r}</button>`:'')+(st.company?`<button class="chip on" data-c="co">${esc(st.company)} ✕</button>`:'')}
+ $('#chips').innerHTML=`<button class="chip ${st.fav?'on':''}" data-c="fav">★ ピン止め</button>`+(r?`<button class="chip ${st.review?'on':''}" data-c="review">要確認 ${r}</button>`:'')+(st.company?`<button class="chip on" data-c="co">${esc(st.company)} ✕</button>`:'')}
 function render(){chips();const l=sorted(filtered());
  document.querySelectorAll('.tab').forEach(t=>t.classList.toggle('on',t.dataset.t===st.tab));
  document.querySelectorAll('.tab')[0].textContent=`名刺 ${l.length}`;
