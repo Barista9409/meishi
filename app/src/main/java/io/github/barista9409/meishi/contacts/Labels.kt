@@ -41,14 +41,27 @@ class Labels(private val context: Context) {
                         .withValue(Data.MIMETYPE, GroupMembership.CONTENT_ITEM_TYPE).withValue(GroupMembership.GROUP_ROW_ID, same).build()
                 }
                 if (ops.isNotEmpty()) cr.applyBatch(ContactsContract.AUTHORITY, ops)
-                cr.delete(android.content.ContentUris.withAppendedId(Groups.CONTENT_URI, id), null, null)
+                emptyThenDelete(id)
             }
         }
     }
 
     /** ラベルを消す（全アカウントの同じ名前のラベル）。連絡先は消えない */
     fun delete(title: String) {
-        groups(title).forEach { (id, _) -> cr.delete(android.content.ContentUris.withAppendedId(Groups.CONTENT_URI, id), null, null) }
+        groups(title).forEach { (id, _) -> emptyThenDelete(id) }
+    }
+
+    /**
+     * ラベルを消すときは、先に全員からラベルを外して空にしてから消す。
+     * Google の連絡先は「ラベルと中の連絡先をまとめて消す」こともできるので、中に人が入ったまま消すと、同期で人まで消えることがある
+     */
+    private fun emptyThenDelete(id: Long) {
+        cr.delete(Data.CONTENT_URI, "${Data.MIMETYPE} = ? AND ${GroupMembership.GROUP_ROW_ID} = ?", arrayOf(GroupMembership.CONTENT_ITEM_TYPE, id.toString()))
+        val left = cr.query(Data.CONTENT_URI, arrayOf(Data._ID), "${Data.MIMETYPE} = ? AND ${GroupMembership.GROUP_ROW_ID} = ?",
+            arrayOf(GroupMembership.CONTENT_ITEM_TYPE, id.toString()), null)?.use { it.count } ?: 0
+        // 外しきれなかったら、ラベルは消さずに残す（人を守るほうを選ぶ）
+        if (left == 0) cr.delete(android.content.ContentUris.withAppendedId(Groups.CONTENT_URI, id), null, null)
+        else error("ラベルから外しきれなかったので、ラベルは消していません")
     }
 
     /** その名前のラベル（ID・アカウント） */

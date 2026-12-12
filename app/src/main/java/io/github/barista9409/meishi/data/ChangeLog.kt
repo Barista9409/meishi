@@ -62,6 +62,8 @@ class ChangeLog(context: Context) {
         const val MOVED = "移した"
         /** 本人がこのアプリの連絡先の画面で消した */
         const val DELETED_HERE = "この端末で消した"
+        /** このアプリの外（連絡先アプリ・Google の同期など）で端末から消えた。GitHub の控えから戻せる */
+        const val VANISHED = "端末から消えた"
 
         fun entry(kind: Kind, target: String, title: String, action: String, before: String?, folder: String = "", after: String = "") =
             Entry(java.util.UUID.randomUUID().toString(), System.currentTimeMillis(), kind, target, title, action, before, folder, after)

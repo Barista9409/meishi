@@ -61,12 +61,14 @@ fun ChangesScreen(onBack: () -> Unit) {
     var reload by remember { mutableIntStateOf(0) }
     var entries by remember { mutableStateOf<List<ChangeLog.Entry>>(emptyList()) }
     var pending by remember { mutableStateOf<List<Pair<String, String>>>(emptyList()) }
+    var vanished by remember { mutableStateOf<List<Pair<String, String>>>(emptyList()) }
     var ask by remember { mutableStateOf<ChangeLog.Entry?>(null) }
     var message by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(reload) {
         withContext(Dispatchers.IO) {
             entries = ChangeLog(ctx).all()
             pending = ContactsRepoSync(ctx).pending()
+            vanished = ContactsRepoSync(ctx).vanishedPending()
         }
     }
     val time = remember { SimpleDateFormat("M/d HH:mm", Locale.JAPAN) }
@@ -93,6 +95,22 @@ fun ChangesScreen(onBack: () -> Unit) {
         )
     }) { pad ->
         LazyColumn(Modifier.fillMaxSize().padding(pad)) {
+            if (vanished.isNotEmpty()) item {
+                Card(Modifier.fillMaxWidth().padding(16.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) {
+                    Column(Modifier.padding(16.dp)) {
+                        Text("端末から連絡先が ${vanished.size} 件消えました", style = MaterialTheme.typography.titleMedium)
+                        Text("このアプリの外（連絡先アプリ・Google の同期など）で一度に消えたので、GitHub には残してあります。間違いなら「端末に戻す」、消してよければ「GitHub からも消す」を押してください",
+                            style = MaterialTheme.typography.bodySmall)
+                        Spacer(Modifier.padding(4.dp))
+                        Text(vanished.take(30).joinToString("、") { it.second } + if (vanished.size > 30) " ほか ${vanished.size - 30} 件" else "",
+                            style = MaterialTheme.typography.bodyMedium)
+                        Row(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(onClick = { ContactsRepoSync(ctx).restoreVanished(); SyncWorker.runNow(ctx); reload++; message = "次の同期で、GitHub の中身から端末に戻します（写真は戻りません）" }) { Text("端末に戻す") }
+                            OutlinedButton(onClick = { ContactsRepoSync(ctx).approveVanished(); SyncWorker.runNow(ctx); reload++; message = "次の同期で GitHub からも消します。30日はここから戻せます" }) { Text("GitHub からも消す") }
+                        }
+                    }
+                }
+            }
             if (pending.isNotEmpty()) item {
                 Card(Modifier.fillMaxWidth().padding(16.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) {
                     Column(Modifier.padding(16.dp)) {
@@ -139,6 +157,7 @@ fun ChangesScreen(onBack: () -> Unit) {
             text = { Text(when (e.action) {
                 ChangeLog.ADDED -> "足された「${e.title}」を消します。よろしいですか？"
                 ChangeLog.DELETED, ChangeLog.DELETED_HERE -> "消した「${e.title}」を元に戻します。よろしいですか？"
+                ChangeLog.VANISHED -> "消えた「${e.title}」を、GitHub に残っていた中身から端末に戻します（写真は戻りません）。よろしいですか？"
                 ChangeLog.MOVED -> "「${e.title}」を ${e.folder} に戻します。よろしいですか？"
                 else -> "「${e.title}」を直す前の中身に戻します。よろしいですか？"
             }) },

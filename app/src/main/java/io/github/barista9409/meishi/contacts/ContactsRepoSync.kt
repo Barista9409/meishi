@@ -35,6 +35,10 @@ class ContactsRepoSync(private val context: Context) {
     data class Result(
         var pushed: Int = 0, var pulled: Int = 0, var created: Int = 0, var moved: Int = 0,
         var deletedLocal: Int = 0, var deletedRemote: Int = 0, var pending: Int = 0, var skipped: Int = 0, var more: Boolean = false,
+        /** GitHub から消した連絡先の名前（コミットの説明に書いて、履歴から探せるようにする） */
+        val deletedNames: MutableList<String> = mutableListOf(),
+        /** 端末から消えたが、たくさんなので GitHub には残して確かめ待ちにした数 */
+        var vanishedHeld: Int = 0,
     )
 
     private val device = DeviceContacts(context)
@@ -138,6 +142,7 @@ class ContactsRepoSync(private val context: Context) {
         val logs = mutableListOf<ChangeLog.Entry>()
         val touched = mutableMapOf<String, Long>()
         val toDelete = mutableListOf<String>()
+        val gone = mutableListOf<String>()   // 端末になくなった（GitHub にはある）
         var pushes = PUSH_PER_ROUND
         fun path(folder: String, id: String) = "$DIR$folder/$id.json"
         /**
@@ -199,17 +204,43 @@ class ContactsRepoSync(private val context: Context) {
                     touched[id] = raw; r.created++
                 }
                 ContactsPlan.Action.DELETE_LOCAL -> toDelete += id
-                ContactsPlan.Action.DELETE_REMOTE -> {
-                    val rem = remote[id]!!
-                    changes += GitHub.Change(path(rem.folder, id), delete = true)
-                    after[id] = null; r.deletedRemote++
-                    if (known == null) state.remove(id)
-                }
+                ContactsPlan.Action.DELETE_REMOTE -> gone += id
             } } catch (e: Exception) {
                 // 1件だけうまくいかなくても、ほかは続ける（例：アカウントが消えた・中身が壊れている）
                 if (e is kotlinx.coroutines.CancellationException) throw e
                 r.skipped++
             }
+        }
+
+        // 端末からなくなった連絡先：GitHub の中身を控えに取ってから（名前と「最近の変更」の戻す用）
+        if (gone.isNotEmpty()) {
+            val deletedHere = prefs.getStringSet(DELETED_HERE_IDS, emptySet())!!
+            val keep = prefs.getStringSet(VANISHED_OK, emptySet())!!
+            val copies = mutableMapOf<String, String>()
+            for (id in gone) runCatching { copies[id] = gh.blob(remote[id]!!.sha).toString(Charsets.UTF_8) }
+            fun nameOf(id: String) = copies[id]?.let { t -> runCatching { ContactData.fromJson(JSONObject(t), id).displayName }.getOrNull() }?.ifBlank { null } ?: id
+            // このアプリで消したもの・本人が「GitHub からも消す」を選んだもの以外が、一度に何件も消えたら止める
+            val vanished = gone.filter { it !in deletedHere && it !in keep && state[it] != null }
+            val hold = if (vanished.size >= VANISH_CONFIRM) vanished.toSet() else emptySet()
+            if (hold.isNotEmpty()) {
+                val before = vanishedPending().map { it.first }.toSet()
+                saveVanished(hold.map { it to nameOf(it) })
+                if (before != hold) notifyVanished(hold.size)
+                r.vanishedHeld = hold.size
+            } else saveVanished(emptyList())
+            for (id in gone) {
+                if (id in hold) continue
+                val rem = remote[id]!!
+                changes += GitHub.Change(path(rem.folder, id), delete = true)
+                after[id] = null; r.deletedRemote++
+                r.deletedNames += nameOf(id)
+                if (state[id] == null) state.remove(id)
+                // アプリの外で消えたものは「最近の変更」に残し、GitHub の控えから戻せるようにする
+                if (id !in deletedHere && copies[id] != null)
+                    logs += ChangeLog.entry(ChangeLog.Kind.CONTACT, id, nameOf(id), ChangeLog.VANISHED, copies[id], rem.folder)
+            }
+            val done = gone.filter { it !in hold }.toSet()
+            prefs.edit().putStringSet(DELETED_HERE_IDS, deletedHere - done).putStringSet(VANISHED_OK, keep - done).apply()
         }
 
         // 消す：一度に10件以上なら、本人が通知から「消す」を選ぶまで待つ
@@ -303,6 +334,7 @@ class ContactsRepoSync(private val context: Context) {
             ChangeLog.entry(ChangeLog.Kind.CONTACT, d.id, d.displayName, ChangeLog.DELETED_HERE, d.fileText(label(raw.acc)), raw.acc.folder)
         }
         log.add(logs)
+        prefs.edit().putStringSet(DELETED_HERE_IDS, prefs.getStringSet(DELETED_HERE_IDS, emptySet())!! + logs.map { it.target }).apply()
         var n = 0
         for (id in contactIds) {
             n += cr.delete(android.content.ContentUris.withAppendedId(android.provider.ContactsContract.Contacts.CONTENT_URI, id), null, null).coerceAtMost(1)
@@ -355,7 +387,42 @@ class ContactsRepoSync(private val context: Context) {
         NotificationManagerCompat.from(context).cancel(NOTIFY_ID)
     }
 
-    private fun notifyPending(n: Int) {
+    // ---- 端末から一度にたくさん消えたもの（GitHub には残してある） ----
+
+    fun vanishedPending(): List<Pair<String, String>> = runCatching {
+        val a = JSONArray(prefs.getString(VANISHED, "[]"))
+        (0 until a.length()).map { a.getJSONArray(it).let { p -> p.getString(0) to p.getString(1) } }
+    }.getOrDefault(emptyList())
+
+    private fun saveVanished(list: List<Pair<String, String>>) {
+        prefs.edit().putString(VANISHED, JSONArray().apply { list.forEach { put(JSONArray().put(it.first).put(it.second)) } }.toString()).apply()
+    }
+
+    /** 本人が「GitHub からも消す」を選んだ：次の同期で消す（「最近の変更」から戻せる） */
+    fun approveVanished() {
+        val ids = vanishedPending().map { it.first }.toSet()
+        prefs.edit().putStringSet(VANISHED_OK, prefs.getStringSet(VANISHED_OK, emptySet())!! + ids).apply()
+        saveVanished(emptyList())
+        NotificationManagerCompat.from(context).cancel(NOTIFY_VANISHED)
+    }
+
+    /** 本人が「端末に戻す」を選んだ：覚えている対応を忘れ、次の同期で GitHub の中身から端末に作り直す */
+    fun restoreVanished() {
+        val ids = vanishedPending().map { it.first }.toSet()
+        val s = loadState()
+        ids.forEach { s.remove(it) }
+        saveState(s)
+        saveVanished(emptyList())
+        NotificationManagerCompat.from(context).cancel(NOTIFY_VANISHED)
+    }
+
+    private fun notifyVanished(n: Int) = notify(NOTIFY_VANISHED, "連絡先が $n 件、端末から消えました",
+        "GitHub には残してあります。タップして、端末に戻すか、GitHub からも消すかを選んでください")
+
+    private fun notifyPending(n: Int) = notify(NOTIFY_ID, "連絡先を $n 件消してよいか確かめてください",
+        "GitHub で $n 件の連絡先が消されました。タップして、消すか残すかを選んでください")
+
+    private fun notify(id: Int, title: String, text: String) {
         if (Build.VERSION.SDK_INT >= 26) context.getSystemService(NotificationManager::class.java)
             .createNotificationChannel(NotificationChannel(CHANNEL, "連絡先の確認", NotificationManager.IMPORTANCE_HIGH))
         if (Build.VERSION.SDK_INT >= 33 &&
@@ -365,10 +432,10 @@ class ContactsRepoSync(private val context: Context) {
         val pi = PendingIntent.getActivity(context, 2, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val note = NotificationCompat.Builder(context, CHANNEL)
             .setSmallIcon(R.drawable.ic_notification)
-            .setContentTitle("連絡先を $n 件消してよいか確かめてください")
-            .setContentText("GitHub で $n 件の連絡先が消されました。タップして、消すか残すかを選んでください")
+            .setContentTitle(title)
+            .setContentText(text).setStyle(NotificationCompat.BigTextStyle().bigText(text))
             .setContentIntent(pi).setAutoCancel(true).build()
-        NotificationManagerCompat.from(context).notify(NOTIFY_ID, note)
+        NotificationManagerCompat.from(context).notify(id, note)
     }
 
     companion object {
@@ -380,6 +447,12 @@ class ContactsRepoSync(private val context: Context) {
         private const val APPROVED = "approved"
         private const val CHANNEL = "contacts"
         private const val NOTIFY_ID = 3
+        private const val NOTIFY_VANISHED = 4
+        private const val VANISHED = "vanished"
+        private const val VANISHED_OK = "vanished_ok"
+        private const val DELETED_HERE_IDS = "deleted_here"
+        /** アプリの外で一度にこの数より多く消えたら、GitHub からは消さずに本人に確かめる */
+        const val VANISH_CONFIRM = 3
 
         /** バックアップ（ドライブなど）に連絡先も入れるか */
         fun backupEnabled(context: Context) = io.github.barista9409.meishi.Settings(context).backupContacts && ContactsSync.hasPermission(context)

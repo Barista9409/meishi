@@ -212,7 +212,10 @@ class SyncEngine(private val context: Context) {
             progress("送っています（名刺 ${r.pushed}）")
             val c = r.contacts
             val msg = "アプリから同期（送った名刺 ${r.pushed}・消した名刺 ${r.deletedRemote}" + (if (shrunk > 0) "・縮めた画像 $shrunk" else "") +
-                (if (c != null && c.pushed + c.deletedRemote > 0) "・送った連絡先 ${c.pushed}・消した連絡先 ${c.deletedRemote}" else "") + "）"
+                (if (c != null && c.pushed + c.deletedRemote > 0) "・送った連絡先 ${c.pushed}・消した連絡先 ${c.deletedRemote}" else "") +
+                (if (c != null && c.vanishedHeld > 0) "・端末から消えた連絡先 ${c.vanishedHeld}（確かめ待ちなので GitHub には残す）" else "") + "）" +
+                // 消した連絡先は名前を残す（GitHub の履歴から探して戻せるように）
+                (if (c != null && c.deletedNames.isNotEmpty()) "\n\n消した連絡先：" + c.deletedNames.joinToString("、") else "")
             gh.commit(head, changes, msg)
             contacts?.second?.invoke()
             afterCommit.forEach { (k, v) -> if (v == null) state.remove(k) else state[k] = v }
