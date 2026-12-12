@@ -40,5 +40,5 @@ object ContactsPlan {
     }
 
     /** 一度に消す数がこれ以上なら、本人に通知で確かめてから消す */
-    const val CONFIRM_DELETES = 10
+    const val CONFIRM_DELETES = 1
 }

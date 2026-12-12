@@ -525,23 +525,23 @@ private fun AccountSheet(people: List<Person>, accounts: List<Account>, selected
 
 /** ラベルの名前を変える・消す（null を返すと消す）。消すときはもう一度確かめる */
 @Composable
-private fun LabelRenameDialog(old: String, count: Int, onDismiss: () -> Unit, onDone: (String?) -> Unit) {
+internal fun LabelRenameDialog(old: String, count: Int, onDismiss: () -> Unit, noun: String = "ラベル", thing: String = "連絡先", onDone: (String?) -> Unit) {
     var name by remember { mutableStateOf(old) }
     var confirmDelete by remember { mutableStateOf(false) }
     if (confirmDelete) AlertDialog(
         onDismissRequest = { confirmDelete = false },
-        title = { Text("ラベル「$old」を消しますか？") },
-        text = { Text("${count}人からこのラベルが外れます。連絡先そのものは消えません") },
+        title = { Text("$noun「$old」を消しますか？") },
+        text = { Text("${count}件からこの${noun}が外れます。${thing}そのものは消えません") },
         confirmButton = { TextButton(onClick = { onDone(null) }) { Text("消す", color = Color(0xFFFF3B30)) } },
         dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("やめる") } },
     ) else AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("ラベルを編集") },
+        title = { Text("${noun}を編集") },
         text = {
             Column {
                 OutlinedTextField(name, { name = it }, label = { Text("名前") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 Spacer(Modifier.height(16.dp))
-                Text("このラベルを消す", Modifier.clip(RoundedCornerShape(8.dp)).clickable { confirmDelete = true }.padding(vertical = 8.dp),
+                Text("この${noun}を消す", Modifier.clip(RoundedCornerShape(8.dp)).clickable { confirmDelete = true }.padding(vertical = 8.dp),
                     color = Color(0xFFFF3B30), fontSize = 16.sp)
             }
         },
@@ -570,9 +570,9 @@ internal fun LabelTag(name: String, big: Boolean = false) {
 /** 絞り込むラベルを選ぶ（下から出る縦の一覧）。鉛筆で名前を変える・消す、いちばん下で新しく作る */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun LabelPickSheet(labels: Map<String, Int>, selected: String?, c: Ios, onDismiss: () -> Unit, onEdit: (String) -> Unit, onNew: () -> Unit, onPick: (String?) -> Unit) {
+internal fun LabelPickSheet(labels: Map<String, Int>, selected: String?, c: Ios, onDismiss: () -> Unit, onEdit: (String) -> Unit, onNew: () -> Unit, noun: String = "ラベル", onPick: (String?) -> Unit) {
     ModalBottomSheet(onDismissRequest = onDismiss, containerColor = c.grouped) {
-        Text("ラベル", Modifier.fillMaxWidth().padding(bottom = 8.dp), color = c.label, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
+        Text(noun, Modifier.fillMaxWidth().padding(bottom = 8.dp), color = c.label, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
         Column(Modifier.padding(horizontal = 16.dp).padding(bottom = 32.dp).fillMaxWidth().verticalScroll(rememberScrollState())) {
             Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(c.card)) {
                 val rows = listOf<String?>(null) + labels.keys
@@ -593,7 +593,7 @@ private fun LabelPickSheet(labels: Map<String, Int>, selected: String?, c: Ios, 
                 }
             }
             Spacer(Modifier.height(16.dp))
-            Text("＋ 新しいラベル", Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(c.card).clickable(onClick = onNew).padding(16.dp),
+            Text("＋ 新しい$noun", Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(c.card).clickable(onClick = onNew).padding(16.dp),
                 color = c.blue, fontSize = 17.sp)
         }
     }
@@ -601,16 +601,16 @@ private fun LabelPickSheet(labels: Map<String, Int>, selected: String?, c: Ios, 
 
 /** 新しいラベルの名前を聞く（そのあと人を選ぶ） */
 @Composable
-private fun NewLabelDialog(onDismiss: () -> Unit, onOk: (String) -> Unit) {
+internal fun NewLabelDialog(onDismiss: () -> Unit, noun: String = "ラベル", who: String = "人", onOk: (String) -> Unit) {
     var name by remember { mutableStateOf("") }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("新しいラベル") },
+        title = { Text("新しい$noun") },
         text = {
             Column {
                 OutlinedTextField(name, { name = it }, label = { Text("名前（例：家族・仕事）") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 Spacer(Modifier.height(8.dp))
-                Text("次の画面で、入れる人を選びます")
+                Text("次の画面で、入れる${who}を選びます")
             }
         },
         confirmButton = { TextButton(onClick = { onOk(name.trim()) }, enabled = name.isNotBlank()) { Text("人を選ぶ") } },
@@ -624,7 +624,7 @@ private fun NewLabelDialog(onDismiss: () -> Unit, onOk: (String) -> Unit) {
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun LabelApplySheet(labels: List<String>, people: Map<Long, List<String>>, c: Ios, onDismiss: () -> Unit, onDone: (Map<String, Pair<Set<Long>, Set<Long>>>) -> Unit) {
+internal fun LabelApplySheet(labels: List<String>, people: Map<Long, List<String>>, c: Ios, onDismiss: () -> Unit, noun: String = "ラベル", unit: String = "人", onDone: (Map<String, Pair<Set<Long>, Set<Long>>>) -> Unit) {
     // ラベル → true（全員）/ false（だれも）/ null（一部の人。まだ触っていない）
     val start = remember(labels, people) {
         labels.associateWith { l -> people.values.count { l in it }.let { n -> if (n == people.size) true else if (n == 0) false else null } }
@@ -634,7 +634,7 @@ private fun LabelApplySheet(labels: List<String>, people: Map<Long, List<String>
     ModalBottomSheet(onDismissRequest = onDismiss, containerColor = c.grouped) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("やめる", Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClick = onDismiss).padding(horizontal = 12.dp, vertical = 6.dp), color = c.blue, fontSize = 17.sp)
-            Text(if (people.size == 1) "ラベル" else "${people.size}人のラベル", Modifier.weight(1f), color = c.label, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
+            Text(if (people.size == 1) noun else "${people.size}$unit の$noun".replace(" ", ""), Modifier.weight(1f), color = c.label, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
             Text("完了", Modifier.clip(RoundedCornerShape(8.dp)).clickable {
                 val ids = people.keys
                 onDone(state.mapNotNull { (l, v) ->
@@ -660,7 +660,7 @@ private fun LabelApplySheet(labels: List<String>, people: Map<Long, List<String>
                         }
                         Spacer(Modifier.width(12.dp))
                         Text(l, Modifier.weight(1f), color = c.label, fontSize = 17.sp)
-                        if (v == null) Text("${people.values.count { l in it }}人だけ", color = c.sub, fontSize = 13.sp)
+                        if (v == null) Text("${people.values.count { l in it }}${unit}だけ", color = c.sub, fontSize = 13.sp)
                     }
                     if (i < keys.lastIndex) Box(Modifier.fillMaxWidth().padding(start = 52.dp).height(0.5.dp).background(c.line))
                 }
@@ -669,7 +669,7 @@ private fun LabelApplySheet(labels: List<String>, people: Map<Long, List<String>
             Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(c.card).padding(start = 16.dp, end = 8.dp),
                 verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.weight(1f).padding(vertical = 12.dp)) {
-                    if (newName.isEmpty()) Text("新しいラベル", color = c.sub, fontSize = 17.sp)
+                    if (newName.isEmpty()) Text("新しい$noun", color = c.sub, fontSize = 17.sp)
                     BasicTextField(newName, { newName = it }, singleLine = true, textStyle = TextStyle(color = c.label, fontSize = 17.sp),
                         cursorBrush = SolidColor(c.blue), modifier = Modifier.fillMaxWidth())
                 }

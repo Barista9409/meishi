@@ -29,7 +29,7 @@ import java.io.File
 /**
  * 端末の全アカウントの連絡先を、GitHub の contacts/<アカウント>/<id>.json と同期する（名刺の同期と同じコミットに入れる）。
  * AI などが GitHub で直した・足した・消した・移した連絡先は端末に入れ、変える前の中身を ChangeLog に残す（30日は戻せる）。
- * 一度に10件以上消すときは、通知で本人に確かめてから消す。通話の記録や SMS は扱わない
+ * 端末から消すときは1件でも通知で本人に確かめてから消す。アプリの外で端末から消えたものも、GitHub からは消さずに確かめる。通話の記録や SMS は扱わない
  */
 class ContactsRepoSync(private val context: Context) {
     data class Result(
@@ -243,7 +243,7 @@ class ContactsRepoSync(private val context: Context) {
             prefs.edit().putStringSet(DELETED_HERE_IDS, deletedHere - done).putStringSet(VANISHED_OK, keep - done).apply()
         }
 
-        // 消す：一度に10件以上なら、本人が通知から「消す」を選ぶまで待つ
+        // 消す：1件でも、本人が通知から「消す」を選ぶまで待つ
         val approved = prefs.getStringSet(APPROVED, emptySet())!!
         val now = toDelete.filter { it in approved }.toMutableList()
         val rest = toDelete.filter { it !in approved }

@@ -33,6 +33,12 @@ class CardRepository(context: Context) {
         changed()
     }
 
+    /** 名刺だけ消して画像は残す（「最近の変更」から戻せるように） */
+    suspend fun deleteKeepImages(card: Card) {
+        dao.delete(card.id)
+        changed()
+    }
+
     /** 名刺が変わったら、少しあとに GitHub と同期する（設定してあるときだけ） */
     private fun changed() {
         io.github.barista9409.meishi.sync.SyncWorker.requestSoon(appContext)
@@ -51,11 +57,10 @@ class CardRepository(context: Context) {
     /** 同期で名刺を受け取り終えたら、名刺一覧を1回だけ書き直す（1枚ごとにはしない） */
     fun receivedFromSync() = io.github.barista9409.meishi.backup.BackupWorker.requestListSoon(appContext)
 
+    /** 同期で消す。画像は残す（「最近の変更」から戻したときに画像も戻るように） */
     suspend fun deleteFromSync(card: Card) {
         io.github.barista9409.meishi.contacts.ContactsWorker.requestSoon(appContext)
         dao.delete(card.id)
-        images.delete(card.frontImage)
-        images.delete(card.backImage)
     }
 
     /** 同じ人の名刺らしいものを探す（メールアドレスが同じ、または名前と会社が同じ） */

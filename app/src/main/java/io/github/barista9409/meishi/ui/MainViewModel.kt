@@ -276,6 +276,42 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun toggleFavorite(card: Card) = save(card.copy(favorite = !card.favorite))
 
+    /** 選んだ名刺のタグをまとめて変える（タグ → 付ける名刺・外す名刺） */
+    fun setTags(changes: Map<String, Pair<Set<Long>, Set<Long>>>) = viewModelScope.launch {
+        val ids = changes.values.flatMap { it.first + it.second }.toSet()
+        all.value.filter { it.id in ids }.forEach { card ->
+            var list = card.tagList
+            changes.forEach { (t, ch) -> if (card.id in ch.first && t !in list) list = list + t; if (card.id in ch.second) list = list - t }
+            if (list != card.tagList) repo.save(card.copy(tags = Card.joinTags(list)))
+        }
+    }
+
+    /** タグの名前を変える（new が null なら、全部の名刺から外す） */
+    fun renameTag(old: String, new: String?) = viewModelScope.launch {
+        all.value.filter { old in it.tagList }.forEach { card ->
+            val list = card.tagList.map { if (it == old) new else it }.filterNotNull()
+            repo.save(card.copy(tags = Card.joinTags(list)))
+        }
+        if (filter.value.tag == old) filter.value = filter.value.copy(tag = new)
+    }
+
+    fun setFavorite(ids: Set<Long>, on: Boolean) = viewModelScope.launch {
+        all.value.filter { it.id in ids && it.favorite != on }.forEach { repo.save(it.copy(favorite = on)) }
+    }
+
+    /**
+     * 選んだ名刺を消す。消す前の中身を「最近の変更」に残し、画像は消さずに残すので、30日は戻せる
+     */
+    fun deleteMany(ids: Set<Long>, onDone: (Int) -> Unit) = viewModelScope.launch {
+        val cards = all.value.filter { it.id in ids }
+        io.github.barista9409.meishi.data.ChangeLog(getApplication()).add(cards.map {
+            io.github.barista9409.meishi.data.ChangeLog.entry(io.github.barista9409.meishi.data.ChangeLog.Kind.CARD, it.uid, it.displayName,
+                io.github.barista9409.meishi.data.ChangeLog.DELETED_HERE, io.github.barista9409.meishi.backup.Backup.toJson(it).toString())
+        })
+        cards.forEach { repo.deleteKeepImages(it) }
+        onDone(cards.size)
+    }
+
     fun delete(card: Card, onDone: () -> Unit = {}) {
         viewModelScope.launch { repo.delete(card); onDone() }
     }

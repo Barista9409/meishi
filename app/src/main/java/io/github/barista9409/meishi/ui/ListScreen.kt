@@ -89,6 +89,8 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.border
+import androidx.compose.foundation.combinedClickable
 import io.github.barista9409.meishi.data.Card
 import io.github.barista9409.meishi.data.Normalizer
 import io.github.barista9409.meishi.update.UpdateInfo
@@ -157,11 +159,27 @@ fun ListScreen(
     val c = ios()
     var sortSheet by remember { mutableStateOf(false) }
     var tagSheet by remember { mutableStateOf(false) }
+    // 長押しで選ぶ（連絡先と同じ）。members は「タグに入れる名刺を選ぶ」状態
+    var selected by remember { mutableStateOf(setOf<Long>()) }
+    var members by rememberSaveable { mutableStateOf<String?>(null) }
+    var membersBefore by remember { mutableStateOf(setOf<Long>()) }
+    val selecting = selected.isNotEmpty() || members != null
+    var tagApply by remember { mutableStateOf(false) }
+    var tagRename by remember { mutableStateOf<String?>(null) }
+    var tagNew by remember { mutableStateOf(false) }
+    var confirmDelete by remember { mutableStateOf(false) }
+    val allTags = remember(all) { all.flatMap { it.tagList }.groupingBy { it }.eachCount().toSortedMap() }
+    androidx.activity.compose.BackHandler(enabled = selecting) { selected = emptySet(); members = null }
+    fun startMembers(t: String) {
+        val ids = all.filter { t in it.tagList }.map { it.id }.toSet()
+        membersBefore = ids; selected = ids; members = t; tab = 0
+        vm.filter.value = Filter(query = filter.query)
+    }
     Scaffold(
         containerColor = c.bg,
         snackbarHost = { SnackbarHost(snackbar) },
         floatingActionButton = {
-            Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            if (!selecting) Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 SmallFloatingActionButton(onClick = scanner.pickFromGallery) { Icon(Icons.Default.Photo, "写真から登録") }
                 ExtendedFloatingActionButton(
                     onClick = scanner.scan,
@@ -174,10 +192,27 @@ fun ListScreen(
         // 連絡先の画面とそろえる：右上に設定、大きな見出し、灰色の検索、丸いボタンの絞り込み
         Column(Modifier.fillMaxSize().background(c.bg).padding(top = pad.calculateTopPadding())) {
             Row(Modifier.fillMaxWidth().height(44.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                Spacer(Modifier.weight(1f))
-                IconButton(onClick = onSettings) { Icon(Icons.Default.Settings, "設定", tint = c.blue) }
+                val m = members
+                if (m != null) {
+                    Text("キャンセル", Modifier.clip(RoundedCornerShape(8.dp)).clickable { selected = emptySet(); members = null }.padding(horizontal = 12.dp, vertical = 6.dp), color = c.blue, fontSize = 17.sp)
+                    Text("「$m」${selected.size}枚", Modifier.weight(1f), color = c.label, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("完了", Modifier.clip(RoundedCornerShape(8.dp)).clickable {
+                        val now = selected
+                        vm.setTags(mapOf(m to ((now - membersBefore) to (membersBefore - now))))
+                        selected = emptySet(); members = null
+                        if (now.isNotEmpty()) vm.filter.value = vm.filter.value.copy(tag = m)
+                        else vm.message.value = "名刺を選ばなかったので、タグ「$m」は付けませんでした"
+                    }.padding(horizontal = 12.dp, vertical = 6.dp), color = c.blue, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+                } else if (selecting) {
+                    Text("キャンセル", Modifier.clip(RoundedCornerShape(8.dp)).clickable { selected = emptySet() }.padding(horizontal = 12.dp, vertical = 6.dp), color = c.blue, fontSize = 17.sp)
+                    Text("${selected.size}枚を選択", Modifier.weight(1f), color = c.label, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
+                    Text("すべて選択", Modifier.clip(RoundedCornerShape(8.dp)).clickable { selected = cards.map { it.id }.toSet() }.padding(horizontal = 12.dp, vertical = 6.dp), color = c.blue, fontSize = 17.sp)
+                } else {
+                    Spacer(Modifier.weight(1f))
+                    IconButton(onClick = onSettings) { Icon(Icons.Default.Settings, "設定", tint = c.blue) }
+                }
             }
-            Text("名刺", Modifier.padding(horizontal = 16.dp), fontSize = 34.sp, fontWeight = FontWeight.Bold, color = c.label)
+            Text("名刺一覧", Modifier.padding(horizontal = 16.dp), fontSize = 34.sp, fontWeight = FontWeight.Bold, color = c.label)
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp).height(36.dp).clip(RoundedCornerShape(10.dp)).background(c.fill).padding(horizontal = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -192,10 +227,10 @@ fun ListScreen(
                 if (filter.query.isNotEmpty()) Icon(Icons.Default.Cancel, "消す", Modifier.size(18.dp).clickable { vm.filter.value = filter.copy(query = "") }, tint = c.sub)
             }
             // 並び▼・タグ▼・ピン（連絡先の「すべて▼・ラベル▼・ピン」と同じ並び）
-            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                DropPill(if (tab == 1) "所属先ごと" else sort.label, false, c, Modifier.weight(1f, fill = false)) { sortSheet = true }
+            if (members == null) Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                DropPill(if (tab == 1) "所属先ごと" else if (filter.contactsOnly) "連絡先に入れた" else sort.label, filter.contactsOnly, c, Modifier.weight(1f, fill = false)) { sortSheet = true }
                 val t = filter.tag
-                DropPill(t ?: if (filter.contactsOnly) "連絡先に入れた" else "タグ", t != null || filter.contactsOnly, c, Modifier.weight(1f, fill = false),
+                DropPill(t ?: "タグ", t != null, c, Modifier.weight(1f, fill = false),
                     color = t?.let { labelColor(it) }) { tagSheet = true }
                 if (reviewCount > 0 || filter.reviewOnly) Pill("要確認 $reviewCount", filter.reviewOnly, c) { vm.filter.value = filter.copy(reviewOnly = !filter.reviewOnly) }
                 Box(
@@ -204,6 +239,14 @@ fun ListScreen(
                     contentAlignment = Alignment.Center,
                 ) { Icon(Icons.Default.PushPin, "ピンの名刺だけ", Modifier.size(20.dp), tint = if (filter.favoritesOnly) Color.White else c.label) }
             }
+            // タグで絞り込んでいるときは、その名刺を選び直す・名前を変える（連絡先のラベルと同じ）
+            val ft = filter.tag
+            if (ft != null && !selecting) Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("「$ft」${cards.size}枚", Modifier.weight(1f), color = c.sub, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text("名刺を選ぶ", Modifier.clip(RoundedCornerShape(8.dp)).clickable { startMembers(ft) }.padding(horizontal = 8.dp, vertical = 4.dp), color = c.blue, fontSize = 15.sp)
+                Text("名前・削除", Modifier.clip(RoundedCornerShape(8.dp)).clickable { tagRename = ft }.padding(horizontal = 8.dp, vertical = 4.dp), color = c.blue, fontSize = 15.sp)
+            }
+            if (members != null) Text("押して入れる・外す。終わったら右上の「完了」", Modifier.padding(horizontal = 16.dp, vertical = 4.dp), color = c.sub, fontSize = 15.sp)
             // 所属先で絞り込んでいるとき
             filter.company?.let { co ->
                 Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -227,15 +270,57 @@ fun ListScreen(
                 Text("名刺を読み取り中…（残り $processing 枚）", color = c.label, fontSize = 15.sp)
             }
 
-            if (sortSheet) SortSheet(sort, tab == 1, companies.size, c, onDismiss = { sortSheet = false }) { s ->
+            if (sortSheet) SortSheet(sort, tab == 1, companies.size, filter.contactsOnly, contactsCount, c, onDismiss = { sortSheet = false },
+                onContacts = { sortSheet = false; vm.filter.value = filter.copy(contactsOnly = !filter.contactsOnly); tab = 0 }) { s ->
                 sortSheet = false
                 if (s == null) tab = 1 else { tab = 0; vm.setSort(s) }
             }
-            if (tagSheet) TagSheet(tags, filter, contactsCount, c, onDismiss = { tagSheet = false }) { f -> tagSheet = false; vm.filter.value = f; tab = 0 }
+            if (tagSheet) LabelPickSheet(allTags, filter.tag, c, onDismiss = { tagSheet = false },
+                onEdit = { tagSheet = false; tagRename = it }, onNew = { tagSheet = false; tagNew = true }, noun = "タグ") { t -> tagSheet = false; vm.filter.value = filter.copy(tag = t); tab = 0 }
+            tagRename?.let { old ->
+                LabelRenameDialog(old, allTags[old] ?: 0, onDismiss = { tagRename = null }, onDone = { new -> tagRename = null; vm.renameTag(old, new) }, noun = "タグ", thing = "名刺")
+            }
+            if (tagNew) NewLabelDialog(onDismiss = { tagNew = false }, onOk = { name -> tagNew = false; startMembers(name) }, noun = "タグ", who = "名刺")
+            if (tagApply) LabelApplySheet(allTags.keys.toList(), all.filter { it.id in selected }.associate { it.id to it.tagList }, c,
+                onDismiss = { tagApply = false }, onDone = { ch -> tagApply = false; vm.setTags(ch); selected = emptySet() }, noun = "タグ", unit = "枚")
+            if (confirmDelete) AlertDialog(
+                onDismissRequest = { confirmDelete = false },
+                title = { Text("${selected.size}枚の名刺を削除しますか？") },
+                text = { Text("30日のあいだは、設定の「最近の変更」から戻せます（画像も戻ります）") },
+                confirmButton = { TextButton(onClick = {
+                    confirmDelete = false
+                    vm.deleteMany(selected) { n -> vm.message.value = "${n}枚の名刺を削除しました（「最近の変更」から戻せます）" }
+                    selected = emptySet()
+                }) { Text("削除", color = Color(0xFFFF3B30)) } },
+                dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("やめる") } },
+            )
 
             when {
                 all.isEmpty() && processing == 0 -> EmptyState(onScan = scanner.scan, onSettings = onSettings)
-                tab == 0 -> CardList(cards, sort, filter, all.size, c, onClear = { vm.filter.value = Filter() }, onOpen, onContacts = ::toggleContacts)
+                tab == 0 -> Box(Modifier.fillMaxSize()) {
+                    CardList(cards, sort, filter, all.size, c, onClear = { vm.filter.value = Filter() },
+                        onOpen = { id -> if (selecting) selected = if (id in selected) selected - id else selected + id else onOpen(id) },
+                        onContacts = ::toggleContacts, selecting = selecting, selected = selected, pinTop = members == null && filter.tag == null && !filter.favoritesOnly && filter.query.isBlank(),
+                        onLong = { id -> if (members == null) selected = selected + id })
+                    // 選んでいる間は下に「タグ」「ピン」「削除」（連絡先と同じ）
+                    if (selecting && members == null) Row(
+                        Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(c.grouped).padding(horizontal = 16.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("${selected.size}枚", color = c.sub, fontSize = 15.sp, modifier = Modifier.weight(1f))
+                        Text("タグ", Modifier.padding(end = 8.dp).clip(RoundedCornerShape(10.dp)).background(c.blue).clickable { tagApply = true }
+                            .padding(horizontal = 14.dp, vertical = 10.dp), color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+                        val allPinned = all.filter { it.id in selected }.let { l -> l.isNotEmpty() && l.all { it.favorite } }
+                        Row(Modifier.padding(end = 8.dp).clip(RoundedCornerShape(10.dp)).background(c.blue)
+                            .clickable { vm.setFavorite(selected, !allPinned); selected = emptySet() }.padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Default.PushPin, null, Modifier.size(18.dp), tint = Color.White)
+                            Text(if (allPinned) "外す" else "ピン", Modifier.padding(start = 2.dp), color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                        Text("削除", Modifier.clip(RoundedCornerShape(10.dp)).background(Color(0xFFFF3B30)).clickable { confirmDelete = true }
+                            .padding(horizontal = 14.dp, vertical = 10.dp), color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
                 else -> CompanyList(companies, c) { name -> vm.filter.value = filter.copy(company = name); tab = 0 }
             }
         }
@@ -283,23 +368,17 @@ private class SheetRow(val title: String, val on: Boolean, val count: Int? = nul
 
 /** 並び順（と、所属先ごとにまとめた一覧）を選ぶ。null は「所属先ごと」 */
 @Composable
-private fun SortSheet(sort: SortOrder, byCompany: Boolean, companies: Int, c: Ios, onDismiss: () -> Unit, onPick: (SortOrder?) -> Unit) {
+private fun SortSheet(sort: SortOrder, byCompany: Boolean, companies: Int, contactsOnly: Boolean, contacts: Int, c: Ios, onDismiss: () -> Unit, onContacts: () -> Unit, onPick: (SortOrder?) -> Unit) {
     Sheet("並び", c, onDismiss, SortOrder.entries.map { s -> SheetRow(s.label, !byCompany && s == sort) { onPick(s) } } +
-        SheetRow("所属先ごと", byCompany, companies) { onPick(null) })
+        SheetRow("所属先ごと", byCompany, companies) { onPick(null) } +
+        listOfNotNull(if (contacts > 0 || contactsOnly) SheetRow("連絡先に入れた名刺だけ", contactsOnly, contacts, c.blue, onClick = onContacts) else null))
 }
 
-/** タグで絞り込む（色つき）。「連絡先に入れた名刺」もここで */
-@Composable
-private fun TagSheet(tags: List<Pair<String, Int>>, filter: Filter, contacts: Int, c: Ios, onDismiss: () -> Unit, onPick: (Filter) -> Unit) {
-    val rows = mutableListOf(SheetRow("すべて", filter.tag == null && !filter.contactsOnly, dot = c.sub) { onPick(filter.copy(tag = null, contactsOnly = false)) })
-    if (contacts > 0 || filter.contactsOnly) rows += SheetRow("連絡先に入れた名刺", filter.contactsOnly, contacts, c.blue) { onPick(filter.copy(tag = null, contactsOnly = true)) }
-    tags.forEach { (t, n) -> rows += SheetRow(t, filter.tag == t, n, labelColor(t)) { onPick(filter.copy(tag = t, contactsOnly = false)) } }
-    Sheet("タグ", c, onDismiss, rows)
-}
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun CardList(cards: List<Card>, sort: SortOrder, filter: Filter, total: Int, c: Ios, onClear: () -> Unit, onOpen: (Long) -> Unit, onContacts: (Card) -> Unit) {
+private fun CardList(cards: List<Card>, sort: SortOrder, filter: Filter, total: Int, c: Ios, onClear: () -> Unit, onOpen: (Long) -> Unit, onContacts: (Card) -> Unit,
+    selecting: Boolean, selected: Set<Long>, pinTop: Boolean, onLong: (Long) -> Unit) {
     if (cards.isEmpty()) {
         Column(Modifier.fillMaxSize().padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Text(if (filter.active) "絞り込みに合う名刺はありません" else "名刺がありません", color = c.sub, fontSize = 17.sp)
@@ -310,20 +389,28 @@ private fun CardList(cards: List<Card>, sort: SortOrder, filter: Filter, total: 
         }
         return
     }
-    val groups = remember(cards, sort) { cards.groupBy { headerOf(it, sort) }.toList() }
+    // ピンの名刺は、いちばん上の「ピン」にも出す（連絡先と同じ）
+    val groups = remember(cards, sort, pinTop) {
+        val pinned = if (pinTop) cards.filter { it.favorite } else emptyList()
+        (if (pinned.isEmpty()) emptyList() else listOf(PIN to pinned)) + cards.groupBy { headerOf(it, sort) }.toList()
+    }
     LazyColumn(contentPadding = PaddingValues(bottom = 160.dp)) {
         groups.forEach { (header, list) ->
             if (header.isNotEmpty()) stickyHeader(key = "h_$header") {
                 Text(header, Modifier.fillMaxWidth().background(c.bg).padding(start = 16.dp, top = 6.dp, bottom = 4.dp),
                     fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = c.sub)
             }
-            itemsIndexed(list, key = { _, it -> it.id }) { i, card -> CardRow(card, c, last = i == list.lastIndex, onOpen, onContacts) }
+            itemsIndexed(list, key = { _, it -> if (header == PIN) "pin_${it.id}" else it.id }) { i, card ->
+                CardRow(card, c, last = i == list.lastIndex, onOpen, if (selecting) null else onContacts, selecting, card.id in selected, onLong)
+            }
         }
         item(key = "count") {
             Text("${cards.size}枚の名刺", Modifier.fillMaxWidth().padding(vertical = 16.dp), color = c.sub, fontSize = 15.sp, textAlign = TextAlign.Center)
         }
     }
 }
+
+private const val PIN = "ピン"
 
 private fun dayLabel(t: Long): String = Calendar.getInstance().apply { timeInMillis = t }.let {
     "%d/%02d/%02d".format(it.get(Calendar.YEAR), it.get(Calendar.MONTH) + 1, it.get(Calendar.DAY_OF_MONTH))
@@ -336,10 +423,21 @@ private fun headerOf(c: Card, sort: SortOrder): String = when (sort) {
 }
 
 /** 1行：名前（太く）とタグの札、下に所属先。右にピンと、Google の連絡先に入れる・はずす */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun CardRow(card: Card, c: Ios, last: Boolean, onOpen: (Long) -> Unit, onContacts: ((Card) -> Unit)? = null) {
-    Column(Modifier.fillMaxWidth().clickable { onOpen(card.id) }) {
+private fun CardRow(card: Card, c: Ios, last: Boolean, onOpen: (Long) -> Unit, onContacts: ((Card) -> Unit)? = null,
+    selecting: Boolean = false, checked: Boolean = false, onLong: (Long) -> Unit = {}) {
+    Column(Modifier.fillMaxWidth().background(if (checked) c.fill else Color.Transparent).combinedClickable(onClick = { onOpen(card.id) }, onLongClick = { onLong(card.id) })) {
         Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp).heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
+            // 選んでいる間は左に丸（選んだら青いチェック）
+            if (selecting) {
+                Box(
+                    Modifier.size(22.dp).clip(CircleShape).background(if (checked) c.blue else Color.Transparent)
+                        .then(if (checked) Modifier else Modifier.border(1.5.dp, c.sub, CircleShape)),
+                    contentAlignment = Alignment.Center,
+                ) { if (checked) Icon(Icons.Default.Check, null, Modifier.size(16.dp), tint = Color.White) }
+                Spacer(Modifier.width(12.dp))
+            }
             Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(card.displayName.ifBlank { "（名前なし）" }, Modifier.weight(1f, fill = false), color = c.label, fontSize = 17.sp, fontWeight = FontWeight.SemiBold,
