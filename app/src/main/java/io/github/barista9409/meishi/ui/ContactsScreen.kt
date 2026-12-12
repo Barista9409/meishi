@@ -318,7 +318,7 @@ fun ContactsScreen(onOpen: (Long) -> Unit, onOpenCard: (String) -> Unit, onSetti
             }
             if (query.isNotEmpty()) Icon(Icons.Default.Cancel, "消す", Modifier.size(18.dp).clickable { query = "" }, tint = c.sub)
         }
-        // 絞り込みの行（横に流せる）：アカウント・ピン止め・ラベル（押すと絞り込み、長押しで名前を変える）・「＋ ラベル」
+        // 絞り込みの行（横に流せる）：アカウント・ピン・ラベル（押すと絞り込み、長押しで名前を変える）・「＋ ラベル」
         var chooser by remember { mutableStateOf(false) }
         val current = accounts.firstOrNull { it.key == accountKey }
         val allLabels = remember(people) { people.flatMap { it.labels }.groupingBy { it }.eachCount().toSortedMap() }
@@ -340,7 +340,6 @@ fun ContactsScreen(onOpen: (Long) -> Unit, onOpenCard: (String) -> Unit, onSetti
                 Text(current?.label ?: "すべて", color = fg, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
                 Icon(Icons.Default.ArrowDropDown, "アカウントを選ぶ", Modifier.size(20.dp), tint = fg)
             }
-            Pill("ピン止め", starredOnly, c) { starredOnly = !starredOnly }
             // ラベル（押すと下から縦の一覧。選んでいるラベルはその色に）
             val lc = labelFilter?.let { labelColor(it) }
             Row(
@@ -352,6 +351,11 @@ fun ContactsScreen(onOpen: (Long) -> Unit, onOpenCard: (String) -> Unit, onSetti
                 Text(labelFilter ?: "ラベル", color = fg, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
                 Icon(Icons.Default.ArrowDropDown, "ラベルを選ぶ", Modifier.size(20.dp), tint = fg)
             }
+            // ピン（図形だけ）：押すとピンの人だけ
+            Box(
+                Modifier.size(36.dp).clip(CircleShape).background(if (starredOnly) c.blue else c.fill).clickable { starredOnly = !starredOnly },
+                contentAlignment = Alignment.Center,
+            ) { Icon(Icons.Default.PushPin, if (starredOnly) "ピンの人だけ（押すと戻す）" else "ピンの人だけ", Modifier.size(20.dp), tint = if (starredOnly) Color.White else c.label) }
         }
         if (labelPick) LabelPickSheet(allLabels, labelFilter, c, onDismiss = { labelPick = false },
             onEdit = { labelPick = false; labelRename = it }, onNew = { labelPick = false; labelNew = true }) { labelFilter = it; labelPick = false }
@@ -397,7 +401,7 @@ fun ContactsScreen(onOpen: (Long) -> Unit, onOpenCard: (String) -> Unit, onSetti
             return@Column
         }
         LaunchedEffect(shown) { visibleIds = shown.map { it.id }.toSet(); if (members == null) selected = selected.intersect(visibleIds) }
-        // ピン止めした人は、いちばん上の「ピン止め」にも出す（絞り込み・検索をしていないとき）
+        // ピンした人は、いちばん上の「ピン」にも出す（絞り込み・検索をしていないとき）
         val groups = remember(shown, starredOnly, query) {
             val pinned = if (starredOnly || query.isNotBlank()) emptyList() else shown.filter { it.starred }
             (if (pinned.isEmpty()) emptyList() else listOf(PINNED to pinned)) + shown.groupBy { Normalizer.indexLabel(it.sortKey) }.toList()
@@ -435,12 +439,12 @@ fun ContactsScreen(onOpen: (Long) -> Unit, onOpenCard: (String) -> Unit, onSetti
             ) {
                 headerIndex.forEach { (h, at) ->
                     // 「漢字など」は索引では短く「他」
-                    Text(if (h == PINNED) "★" else if (h.length > 1 && h != "#") "他" else h,
+                    Text(if (h == PINNED) "📌" else if (h.length > 1 && h != "#") "他" else h,
                         Modifier.fillMaxWidth().clickable { scope.launch { listState.scrollToItem(at) } }.padding(vertical = 2.dp),
                         color = c.blue, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
                 }
             }
-            // 選んでいる間は下に「ピン止め」と「削除」
+            // 選んでいる間は下に「ピン」と「削除」
             if (selecting && members == null) Row(
                 Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(c.grouped).padding(horizontal = 16.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -450,19 +454,22 @@ fun ContactsScreen(onOpen: (Long) -> Unit, onOpenCard: (String) -> Unit, onSetti
                     .clickable(enabled = !deleting) {
                         if (canWrite) labelApply = true else permission.launch(io.github.barista9409.meishi.contacts.ContactsSync.PERMISSIONS)
                     }.padding(horizontal = 14.dp, vertical = 10.dp), color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
-                // 選んだ人が全員ピン止め済みなら「外す」、そうでなければ「ピン止め」
+                // 選んだ人が全員ピン済みなら「外す」、そうでなければ「ピン」
                 val allPinned = people.filter { it.id in selected }.let { l -> l.isNotEmpty() && l.all { it.starred } }
-                Text(if (allPinned) "ピン外す" else "ピン止め", Modifier.padding(end = 8.dp).clip(RoundedCornerShape(10.dp)).background(c.blue)
+                Row(Modifier.padding(end = 8.dp).clip(RoundedCornerShape(10.dp)).background(c.blue)
                     .clickable(enabled = !deleting) {
                         if (!canWrite) { permission.launch(io.github.barista9409.meishi.contacts.ContactsSync.PERMISSIONS); return@clickable }
                         val ids = selected
                         scope.launch {
                             val n = withContext(Dispatchers.IO) { runCatching { pin(ctx, ids, !allPinned) }.getOrDefault(0) }
                             selected = emptySet(); reload()
-                            Toast.makeText(ctx, if (allPinned) "${n}人のピン止めを外しました" else "${n}人をピン止めしました", Toast.LENGTH_SHORT).show()
+                            Toast.makeText(ctx, if (allPinned) "${n}人のピンを外しました" else "${n}人にピンを付けました", Toast.LENGTH_SHORT).show()
                             io.github.barista9409.meishi.sync.SyncWorker.requestSoon(ctx)
                         }
-                    }.padding(horizontal = 14.dp, vertical = 10.dp), color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+                    }.padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.PushPin, null, Modifier.size(18.dp), tint = Color.White)
+                    Text(if (allPinned) "外す" else "ピン", Modifier.padding(start = 2.dp), color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+                }
                 Text(if (deleting) "削除しています…" else "削除", Modifier.clip(RoundedCornerShape(10.dp)).background(Color(0xFFFF3B30))
                     .clickable(enabled = !deleting) {
                         if (canWrite) confirmDelete = true
@@ -474,9 +481,9 @@ fun ContactsScreen(onOpen: (Long) -> Unit, onOpenCard: (String) -> Unit, onSetti
 }
 
 private val INDEX_WIDTH = 24.dp
-private const val PINNED = "ピン止め"
+private const val PINNED = "ピン"
 
-/** 連絡先のピン止め（Android の「スター付き」）をまとめて付ける・外す。変えた人数を返す */
+/** 連絡先のピン（Android の「スター付き」）をまとめて付ける・外す。変えた人数を返す */
 private fun pin(ctx: android.content.Context, ids: Collection<Long>, on: Boolean): Int {
     val v = android.content.ContentValues().apply { put(android.provider.ContactsContract.Contacts.STARRED, if (on) 1 else 0) }
     return ids.sumOf { id ->
@@ -731,7 +738,7 @@ private fun PersonRow(
                 p.labels.take(2).forEach { LabelTag(it) }
                 if (p.labels.size > 2) Text("+${p.labels.size - 2}", Modifier.padding(start = 4.dp), color = c.sub, fontSize = 12.sp)
             }
-            if (p.starred) Icon(Icons.Default.PushPin, "ピン止め", Modifier.size(14.dp), tint = c.sub)
+            if (p.starred) Icon(Icons.Default.PushPin, "ピン", Modifier.size(14.dp), tint = c.sub)
             if (accounts.size > 1) p.accounts.forEach { a -> Box(Modifier.padding(start = 4.dp).size(6.dp).clip(CircleShape).background(colorOf(a, accounts))) }
             if (onCard != null && !selecting) Text("名刺", Modifier.padding(start = 8.dp).clip(RoundedCornerShape(6.dp)).clickable(onClick = onCard).padding(horizontal = 4.dp, vertical = 2.dp),
                 color = c.blue, fontSize = 15.sp)

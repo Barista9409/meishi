@@ -50,6 +50,8 @@ import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.RotateRight
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.PushPin
+import androidx.compose.material.icons.outlined.PushPin as OutlinedPushPin
 import androidx.compose.material.icons.filled.StarBorder
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
@@ -113,7 +115,7 @@ fun DetailScreen(vm: MainViewModel, id: Long, onBack: () -> Unit, onEdit: (Long)
             navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "戻る") } },
             actions = {
                 IconButton(onClick = { vm.toggleFavorite(c) }) {
-                    if (c.favorite) Icon(Icons.Default.Star, "ピン止めを外す", tint = Color(0xFFF2B01E)) else Icon(Icons.Default.StarBorder, "ピン止め")
+                    if (c.favorite) Icon(Icons.Default.PushPin, "ピンを外す", tint = Color(0xFFF2B01E)) else Icon(Icons.Outlined.OutlinedPushPin, "ピン")
                 }
                 IconButton(onClick = { onEdit(c.id) }) { Icon(Icons.Default.Edit, "編集") }
                 Box {

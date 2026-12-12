@@ -43,7 +43,7 @@ Claude・ChatGPT などの AI がこのリポジトリを読み書きすると�
 | `frontImage` / `backImage` | 表・裏の画像のファイル名（`images/` の中）。なければ `null` |
 | `ocrText` | 読み取った全文（検索用） |
 | `needsReview` | 要確認（読み取ったまま、本人が確かめていない） |
-| `favorite` | ピン止め |
+| `favorite` | ピン |
 | `inContacts` | Google の連絡先に入れる（`true` のときだけ書く）。本人に頼まれたときだけ変える |
 | `contactsAccount` | 連絡先に入れる先の Google アカウント（選んだときだけ書く。なければアプリの設定のアカウント） |
 | `createdAt` / `updatedAt` | 作った日時／直した日時 |
@@ -89,7 +89,7 @@ Claude・ChatGPT などの AI がこのリポジトリを読み書きすると�
 | `relations` | `[{name, type}]` |
 | `note` | メモ |
 | `groups` | ラベル（Google の連絡先のラベル。アプリの「ラベル」）の名前の配列。付ける・外す・名前を変えるのは、この配列を直す。ないラベルを書くと、アプリが作る。Google が自動で作る「Starred in Android」は入れない（ピン止めは `starred`） |
-| `starred` | ピン止め（`true` のときだけ書く） |
+| `starred` | ピン（`true` のときだけ書く） |
 | `cardUid` | 名刺から入れた連絡先なら、その名刺の uid（下の決まりを見る） |
 | `updatedAt` | 直した日時（エポックミリ秒） |
 
