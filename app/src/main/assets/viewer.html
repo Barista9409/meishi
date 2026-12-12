@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>名刺一覧</title>
+<style>
+:root{--bg:#fff8f8;--surf:#fff;--on:#22191a;--sub:#6f5a5c;--pri:#8f4a55;--pc:#ffd9de;--line:#eadfe0;--chip:#f5e6e8}
+@media (prefers-color-scheme:dark){:root{--bg:#1a1112;--surf:#241a1b;--on:#f0dee0;--sub:#d6c2c4;--pri:#ffb2bd;--pc:#72333e;--line:#3a2c2e;--chip:#33282a}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--on);font-family:system-ui,-apple-system,"Hiragino Sans","Noto Sans JP",sans-serif;-webkit-tap-highlight-color:transparent}
+header{position:sticky;top:0;background:var(--bg);z-index:5;padding:12px 12px 0}
+.search{display:flex;align-items:center;gap:8px;background:var(--chip);border-radius:28px;padding:0 16px;height:52px}
+.search input{flex:1;border:0;background:transparent;color:var(--on);font-size:17px;outline:0}
+.search svg{flex:none;opacity:.8}
+.chips{display:flex;gap:8px;margin:10px 0 0;overflow-x:auto}
+.chip{border:1px solid var(--line);background:transparent;color:var(--on);border-radius:8px;padding:6px 12px;font-size:14px;white-space:nowrap}
+.chip.on{background:var(--pc);border-color:var(--pc)}
+.tabs{display:flex;margin-top:6px;border-bottom:1px solid var(--line)}
+.tab{flex:1;text-align:center;padding:12px 0;color:var(--sub);font-weight:600;border-bottom:3px solid transparent}
+.tab.on{color:var(--pri);border-color:var(--pri)}
+.bar{display:flex;justify-content:space-between;align-items:center;padding:10px 16px;color:var(--sub);font-size:15px}
+.bar select{background:transparent;color:var(--pri);border:0;font-size:15px;font-weight:600}
+.h{padding:18px 16px 6px;color:var(--sub);font-weight:700;font-size:15px}
+.row{display:flex;align-items:center;gap:14px;padding:10px 16px;cursor:pointer}
+.row:active{background:var(--chip)}
+.av{width:56px;height:56px;border-radius:50%;flex:none;background:var(--chip) center/cover;display:flex;align-items:center;justify-content:center;font-weight:700;color:var(--pri)}
+.t{min-width:0}.n{font-size:18px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.s{font-size:14px;color:var(--sub);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:2px}
+.badge{font-size:11px;background:var(--pc);border-radius:6px;padding:1px 6px;margin-left:6px;vertical-align:middle}
+.co{display:flex;justify-content:space-between;padding:14px 16px;border-bottom:1px solid var(--line);cursor:pointer}
+.co span:last-child{color:var(--sub)}
+.empty{padding:40px 16px;text-align:center;color:var(--sub)}
+#d{position:fixed;inset:0;background:var(--bg);z-index:10;overflow:auto;display:none}
+#d .top{position:sticky;top:0;background:var(--bg);display:flex;align-items:center;gap:8px;padding:8px}
+.ib{border:0;background:transparent;color:var(--on);width:44px;height:44px;border-radius:50%;font-size:22px}
+.cards{display:flex;gap:10px;overflow-x:auto;padding:4px 16px 8px;scroll-snap-type:x mandatory}
+.cards img{height:200px;max-width:88vw;object-fit:contain;border-radius:10px;scroll-snap-align:start;background:#fff;box-shadow:0 1px 4px #0003}
+.big{padding:4px 16px 12px}.big .n{font-size:26px;white-space:normal}.big .s{white-space:normal;font-size:15px}
+.dtabs{display:flex;border-bottom:1px solid var(--line)}
+.f{display:flex;gap:14px;padding:12px 16px;border-bottom:1px solid var(--line)}
+.f .k{flex:none;width:72px;color:var(--sub);font-size:14px;padding-top:2px}
+.f .v{white-space:pre-wrap;word-break:break-word;font-size:16px}
+.f a{color:var(--pri);text-decoration:none}
+#z{position:fixed;inset:0;background:#000;z-index:20;display:none;overflow:auto}
+#z img{width:100%;min-height:100%;object-fit:contain;touch-action:pinch-zoom}
+#z button{position:fixed;top:8px;right:8px;color:#fff}
+</style></head><body>
+<header>
+ <label class="search"><svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><path d="M15.5 14h-.79l-.28-.27A6.47 6.47 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z"/></svg>
+ <input id="q" type="search" placeholder="名刺を探す" autocomplete="off"></label>
+ <div class="chips" id="chips"></div>
+ <div class="tabs"><div class="tab on" data-t="c">名刺</div><div class="tab" data-t="g">会社</div></div>
+</header>
+<div class="bar"><span id="cnt"></span><select id="sort"><option value="added">追加した順</option><option value="name">名前順</option><option value="company">会社名順</option></select></div>
+<main id="list"></main>
+<div id="d"></div>
+<div id="z"><button class="ib" onclick="z.style.display='none'">✕</button><img id="zi"></div>
+<script>
+const CARDS=/*DATA*/[];
+const $=s=>document.querySelector(s);
+const norm=s=>(s||'').normalize('NFKC').toLowerCase().replace(/[ァ-ヶ]/g,c=>String.fromCharCode(c.charCodeAt(0)-0x60)).replace(/[\s\-‐ー－()（）]/g,'');
+const CORP=/株式会社|有限会社|合同会社|一般社団法人|公益社団法人|一般財団法人|公益財団法人|国立大学法人|独立行政法人|\(株\)|（株）|㈱/g;
+CARDS.forEach(c=>{c._s=norm([c.name,c.nameKana,c.company,c.companyKana,c.department,c.title,c.address,c.phone,c.mobile,c.fax,c.email,c.url,c.other,c.memo,c.tags].join(' '))+(c.phone||'')+(c.mobile||'');
+ const co=(c.company||'').replace(CORP,'').trim();const latin=/^[0-9A-Za-z０-９Ａ-Ｚａ-ｚ]/.test(co);
+ c._ck=norm(latin||!c.companyKana?co:c.companyKana);c._nk=norm(c.nameKana||c.name)});
+const ls={get(k){try{return localStorage.getItem(k)}catch(e){return null}},set(k,v){try{localStorage.setItem(k,v)}catch(e){}}};
+let st={q:'',sort:ls.get('sort')||'added',tab:'c',company:null,fav:false,review:false};
+$('#sort').value=st.sort;
+const esc=s=>(s||'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const day=ms=>{const d=new Date(ms);return `${d.getFullYear()}/${d.getMonth()+1}/${d.getDate()}`};
+function filtered(){const terms=st.q.split(/\s+/).map(norm).filter(Boolean);
+ return CARDS.filter(c=>terms.every(t=>c._s.includes(t))&&(!st.company||c.company===st.company)&&(!st.fav||c.favorite)&&(!st.review||c.needsReview))}
+function sorted(l){const by=(f)=>(a,b)=>f(a)<f(b)?-1:f(a)>f(b)?1:0;
+ if(st.sort==='added')return l.sort((a,b)=>b.metAt-a.metAt);
+ if(st.sort==='name')return l.sort((a,b)=>(!a._nk)-(!b._nk)||by(c=>c._nk)(a,b));
+ return l.sort((a,b)=>(!a.company)-(!b.company)||by(c=>c._ck)(a,b)||by(c=>c._nk)(a,b))}
+function head(c){if(st.sort==='added')return day(c.metAt);if(st.sort==='company')return c.company||'（会社名なし）';
+ const h=(c.nameKana||c.name||'#')[0].normalize('NFKC');return h}
+function row(c){const sub=[c.company,c.title||c.department].filter(Boolean).join(', ');
+ const av=c.thumb?`<div class="av" style="background-image:url(${c.thumb})"></div>`:`<div class="av">${esc((c.name||'?')[0])}</div>`;
+ return `<div class="row" data-u="${c.uid}">${av}<div class="t"><div class="n">${esc(c.name||'（名前なし）')}${c.needsReview?'<span class="badge">要確認</span>':''}</div><div class="s">${esc(sub)}</div></div></div>`}
+function chips(){const r=CARDS.filter(c=>c.needsReview).length;
+ $('#chips').innerHTML=`<button class="chip ${st.fav?'on':''}" data-c="fav">★ お気に入り</button>`+(r?`<button class="chip ${st.review?'on':''}" data-c="review">要確認 ${r}</button>`:'')+(st.company?`<button class="chip on" data-c="co">${esc(st.company)} ✕</button>`:'')}
+function render(){chips();const l=sorted(filtered());
+ document.querySelectorAll('.tab').forEach(t=>t.classList.toggle('on',t.dataset.t===st.tab));
+ document.querySelectorAll('.tab')[0].textContent=`名刺 ${l.length}`;
+ if(st.tab==='g'){const m=new Map();l.forEach(c=>{const k=c.company||'（会社名なし）';if(!m.has(k))m.set(k,[]);m.get(k).push(c)});
+  const g=[...m].sort((a,b)=>(a[0]==='（会社名なし）')-(b[0]==='（会社名なし）')||(a[1][0]._ck<b[1][0]._ck?-1:1));
+  document.querySelectorAll('.tab')[1].textContent=`会社 ${g.length}`;$('#cnt').textContent=`${g.length} 社`;
+  $('#list').innerHTML=g.map(([k,v])=>`<div class="co" data-co="${esc(k)}"><span>${esc(k)}</span><span>${v.length}</span></div>`).join('')||'<div class="empty">見つかりません</div>';return}
+ $('#cnt').textContent=`${l.length} 人`;let h='',last=null;
+ for(const c of l){const x=head(c);if(x!==last){h+=`<div class="h">${esc(x)}</div>`;last=x}h+=row(c)}
+ $('#list').innerHTML=h||`<div class="empty">見つかりません（全部で ${CARDS.length} 枚）</div>`}
+function f(k,v,link){if(!v)return'';return `<div class="f"><div class="k">${k}</div><div class="v">${link?`<a href="${link}">${esc(v)}</a>`:esc(v)}</div></div>`}
+const tel=v=>v?'tel:'+v.replace(/[^0-9+]/g,''):'';
+function open(u){const c=CARDS.find(x=>x.uid===u);if(!c)return;history.pushState({d:u},'');
+ const imgs=[c.front,c.back].filter(Boolean).map(s=>`<img src="${s}" onclick="zoom(this.src)">`).join('');
+ const site=c.url?(c.url.startsWith('http')?c.url:'https://'+c.url):'';
+ $('#d').innerHTML=`<div class="top"><button class="ib" onclick="history.back()">←</button></div>
+ ${imgs?`<div class="cards">${imgs}</div>`:''}
+ <div class="big"><div class="n">${esc(c.name||'（名前なし）')}</div>${c.nameKana?`<div class="s">${esc(c.nameKana)}</div>`:''}
+ <div class="s" style="margin-top:8px">${esc([c.company,c.department,c.title].filter(Boolean).join('\n')).replace(/\n/g,'<br>')}</div></div>
+ ${f('携帯',c.mobile,tel(c.mobile))}${f('電話',c.phone,tel(c.phone))}${f('FAX',c.fax)}${f('メール',c.email,c.email?'mailto:'+c.email:'')}
+ ${f('住所',[c.postalCode?'〒'+c.postalCode:'',c.address].filter(Boolean).join(' '),c.address?'https://maps.google.com/?q='+encodeURIComponent(c.address):'')}
+ ${f('URL',c.url,site)}${f('会社',c.company?c.company+' の名刺を見る':'','#')}${f('その他',c.other)}${f('メモ',c.memo)}${f('タグ',(c.tags||'').split('\n').join('、'))}${f('交換日',c.metAt?day(c.metAt):'')}`;
+ const a=[...$('#d').querySelectorAll('.f a')].find(a=>a.textContent.endsWith('の名刺を見る'));
+ if(a)a.onclick=e=>{e.preventDefault();history.back();st.company=c.company;st.tab='c';setTimeout(render,0)};
+ $('#d').style.display='block';$('#d').scrollTop=0}
+function zoom(s){$('#zi').src=s;$('#z').style.display='block'}
+window.onpopstate=()=>{$('#d').style.display='none'};
+$('#q').oninput=e=>{st.q=e.target.value;render()};
+$('#sort').onchange=e=>{st.sort=e.target.value;ls.set('sort',st.sort);render()};
+document.querySelector('.tabs').onclick=e=>{const t=e.target.closest('.tab');if(t){st.tab=t.dataset.t;render()}};
+$('#chips').onclick=e=>{const c=e.target.closest('.chip');if(!c)return;if(c.dataset.c==='fav')st.fav=!st.fav;else if(c.dataset.c==='review')st.review=!st.review;else st.company=null;render()};
+$('#list').onclick=e=>{const r=e.target.closest('.row');if(r)return open(r.dataset.u);const g=e.target.closest('.co');if(g){st.company=g.dataset.co;st.tab='c';render()}};
+render();
+</script></body></html>

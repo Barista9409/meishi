@@ -36,6 +36,10 @@ class Settings(context: Context) {
     var autoBackupUri: String
         get() = p.getString("auto_backup_uri", "").orEmpty()
         set(v) = p.edit { putString("auto_backup_uri", v) }
+    /** 名刺一覧（HTML）の保存先（選んだファイルの URI）。自動バックアップと一緒に上書きする */
+    var listHtmlUri: String
+        get() = p.getString("list_html_uri", "").orEmpty()
+        set(v) = p.edit { putString("list_html_uri", v) }
     var autoBackupDaily: Boolean
         get() = p.getBoolean("auto_backup_daily", true)
         set(v) = p.edit { putBoolean("auto_backup_daily", v) }

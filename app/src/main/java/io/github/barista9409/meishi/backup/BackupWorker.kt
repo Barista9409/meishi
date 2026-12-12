@@ -17,7 +17,7 @@ import java.util.Date
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 
-/** 選んだ保存先（Google ドライブのフォルダなど）へ、画像つきのバックアップ zip を1日1回上書きで保存する */
+/** 選んだ保存先（Google ドライブのフォルダなど）へ、名刺一覧（HTML）と画像つきのバックアップ zip を1日1回上書きで保存する */
 class BackupWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
         val ok = run(applicationContext)
@@ -31,23 +31,35 @@ class BackupWorker(context: Context, params: WorkerParameters) : CoroutineWorker
         /** すぐに1回保存する。成功したら true。結果は設定に残す */
         suspend fun run(context: Context): Boolean {
             val s = Settings(context)
-            val uri = s.autoBackupUri.takeIf { it.isNotEmpty() }?.let(Uri::parse) ?: return false
+            val zip = s.autoBackupUri.takeIf { it.isNotEmpty() }?.let(Uri::parse)
+            val list = s.listHtmlUri.takeIf { it.isNotEmpty() }?.let(Uri::parse)
+            if (zip == null && list == null) return false
             val time = SimpleDateFormat("yyyy/MM/dd HH:mm", Locale.JAPAN).format(Date())
-            return try {
-                val n = Backup(context, CardRepository(context)).exportZipReplacing(uri)
-                s.lastAutoBackup = System.currentTimeMillis()
-                s.lastAutoBackupResult = "$time に $n 件を保存しました"
-                true
-            } catch (e: Exception) {
-                s.lastAutoBackupResult = "$time に保存できませんでした：${e.message ?: e.javaClass.simpleName}"
-                false
+            val repo = CardRepository(context)
+            val done = mutableListOf<String>()
+            val failed = mutableListOf<String>()
+            // 片方が失敗しても、もう片方は保存する
+            list?.let {
+                try { val n = ListHtml(context, repo).exportReplacing(it); done += "名刺一覧（$n 件）" }
+                catch (e: Exception) { failed += "名刺一覧：${e.message ?: e.javaClass.simpleName}" }
             }
+            zip?.let {
+                try { val n = Backup(context, repo).exportZipReplacing(it); done += "データ（$n 件）" }
+                catch (e: Exception) { failed += "データ：${e.message ?: e.javaClass.simpleName}" }
+            }
+            if (failed.isEmpty()) s.lastAutoBackup = System.currentTimeMillis()
+            s.lastAutoBackupResult = buildString {
+                append(time).append(" に")
+                if (done.isNotEmpty()) append(done.joinToString("・")).append("を保存しました")
+                if (failed.isNotEmpty()) { if (done.isNotEmpty()) append("。"); append("保存できませんでした（").append(failed.joinToString("／")).append("）") }
+            }
+            return failed.isEmpty()
         }
 
         fun schedule(context: Context) {
             val s = Settings(context)
             val wm = WorkManager.getInstance(context)
-            if (!s.autoBackupDaily || s.autoBackupUri.isEmpty()) { wm.cancelUniqueWork(NAME); return }
+            if (!s.autoBackupDaily || (s.autoBackupUri.isEmpty() && s.listHtmlUri.isEmpty())) { wm.cancelUniqueWork(NAME); return }
             val req = PeriodicWorkRequestBuilder<BackupWorker>(1, TimeUnit.DAYS)
                 .setConstraints(Constraints.Builder().setRequiresBatteryNotLow(true).setRequiresStorageNotLow(true).build())
                 .build()

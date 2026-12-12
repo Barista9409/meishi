@@ -160,32 +160,43 @@ fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit, onImport: () -> Unit, 
             busy = null
         }
     }
+    var listUri by remember { mutableStateOf(settings.listHtmlUri) }
+    /** 選んだファイルに、あとから書き込む許可をもらって残す。前の保存先の許可は手放す */
+    fun keepTarget(uri: android.net.Uri, old: String): Boolean {
+        val flags = android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+        old.takeIf { it.isNotEmpty() && it != uri.toString() }?.let { o ->
+            runCatching { ctx.contentResolver.releasePersistableUriPermission(android.net.Uri.parse(o), flags) }
+        }
+        val kept = runCatching { ctx.contentResolver.takePersistableUriPermission(uri, flags) }.isSuccess
+        if (!kept) dialog = "この保存先は、あとから書き込む許可をもらえませんでした。別の場所を選んでください"
+        return kept
+    }
     val pickBackupTarget = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
         uri ?: return@rememberLauncherForActivityResult
-        // 前の保存先の権限は手放す
-        settings.autoBackupUri.takeIf { it.isNotEmpty() }?.let { old ->
-            runCatching { ctx.contentResolver.releasePersistableUriPermission(android.net.Uri.parse(old), android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION) }
-        }
-        val kept = runCatching {
-            ctx.contentResolver.takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
-        }.isSuccess
-        if (!kept) { dialog = "この保存先は、あとから書き込む許可をもらえませんでした。別の場所を選んでください"; return@rememberLauncherForActivityResult }
+        if (!keepTarget(uri, settings.autoBackupUri)) return@rememberLauncherForActivityResult
         settings.autoBackupUri = uri.toString(); backupUri = uri.toString()
         io.github.barista9409.meishi.backup.BackupWorker.schedule(ctx)
         backupNow()
     }
-    val backupPlace = remember(backupUri) {
-        backupUri.takeIf { it.isNotEmpty() }?.let { u ->
-            val uri = android.net.Uri.parse(u)
-            val name = runCatching { ctx.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c -> if (c.moveToFirst()) c.getString(0) else null } }.getOrNull()
-            val app = when {
-                uri.authority?.contains("google.android.apps.docs") == true -> "Google ドライブ"
-                uri.authority?.contains("externalstorage") == true -> "端末"
-                else -> uri.authority.orEmpty()
-            }
-            "$app：${name ?: "meishi-backup.zip"}"
-        }
+    val pickListTarget = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/html")) { uri ->
+        uri ?: return@rememberLauncherForActivityResult
+        if (!keepTarget(uri, settings.listHtmlUri)) return@rememberLauncherForActivityResult
+        settings.listHtmlUri = uri.toString(); listUri = uri.toString()
+        io.github.barista9409.meishi.backup.BackupWorker.schedule(ctx)
+        backupNow()
     }
+    fun placeOf(u: String, fallback: String): String? = u.takeIf { it.isNotEmpty() }?.let {
+        val uri = android.net.Uri.parse(it)
+        val name = runCatching { ctx.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c -> if (c.moveToFirst()) c.getString(0) else null } }.getOrNull()
+        val app = when {
+            uri.authority?.contains("google.android.apps.docs") == true -> "Google ドライブ"
+            uri.authority?.contains("externalstorage") == true -> "端末"
+            else -> uri.authority.orEmpty()
+        }
+        "$app：${name ?: fallback}"
+    }
+    val backupPlace = remember(backupUri) { placeOf(backupUri, "meishi-backup.zip") }
+    val listPlace = remember(listUri) { placeOf(listUri, "名刺一覧.html") }
 
     LaunchedEffect(Unit) { if (pending != null) updateStatus = "新しい版 ${pending!!.versionName} があります" }
     val today = SimpleDateFormat("yyyyMMdd", Locale.JAPAN).format(Date())
@@ -235,21 +246,38 @@ fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit, onImport: () -> Unit, 
                 }
             }
 
-            Section("バックアップ")
+            Section("バックアップ（Google ドライブなど）")
+            Text(
+                "Google ドライブに「名刺」フォルダを作り、その中に「データ」フォルダを作っておくと分かりやすいです。" +
+                    "名刺一覧は「名刺」フォルダに、データは「データ」フォルダに保存してください。保存の画面では左上のメニューから「ドライブ」を選びます（フォルダは保存の画面のメニューからも作れます）",
+                Modifier.padding(horizontal = 16.dp, vertical = 4.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
             ClickRow(
-                if (backupPlace == null) "自動バックアップの保存先を選ぶ" else "保存先を変える",
+                if (listPlace == null) "名刺一覧の保存先を選ぶ" else "名刺一覧の保存先を変える",
+                listPlace?.let { "今の保存先 → $it" }
+                    ?: "検索・会社ごとの一覧・名刺画像の拡大ができる1つの HTML（名刺一覧.html）。パソコンでも見られます",
+            ) { pickListTarget.launch("名刺一覧.html") }
+            ClickRow(
+                if (backupPlace == null) "データの保存先を選ぶ" else "データの保存先を変える",
                 backupPlace?.let { "今の保存先 → $it" }
-                    ?: "画像つきの zip を、選んだ場所へ1日1回上書きで保存します。保存の画面で左上のメニューから「ドライブ」を選び、フォルダを開いて保存してください",
+                    ?: "復元に使う、名刺のデータと画像をまとめたファイル（meishi-backup.zip）",
             ) { pickBackupTarget.launch("meishi-backup.zip") }
-            if (backupPlace != null) {
-                SwitchRow("毎日自動でバックアップする", "電池が少ないときは待ちます", backupDaily) {
+            if (backupPlace != null || listPlace != null) {
+                SwitchRow("毎日自動で保存する", "1日1回、同じファイルに上書きします。電池が少ないときは待ちます", backupDaily) {
                     backupDaily = it; settings.autoBackupDaily = it; io.github.barista9409.meishi.backup.BackupWorker.schedule(ctx)
                 }
-                ClickRow("今すぐバックアップ", backupResult.ifEmpty { null }) { backupNow() }
+                ClickRow("今すぐ保存", backupResult.ifEmpty { null }) { backupNow() }
+            }
+            if (listPlace != null) {
+                Text(
+                    "パソコンで見るとき：ドライブの画面では HTML をそのまま開けないので、名刺一覧.html をダウンロードしてブラウザで開きます（パソコン版ドライブを入れていれば、そのフォルダからダブルクリックで開けます）。" +
+                        "名刺の情報と画像がすべて入っているので、人に共有しないでください",
+                    Modifier.padding(horizontal = 16.dp, vertical = 4.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
             ClickRow(
                 "Android の標準バックアップ",
-                "名刺の文字の情報と設定を、Google アカウントへ自動で控えます（画像は大きすぎるため入りません。画像は上の自動バックアップで控えます）。" +
+                "名刺の文字の情報と設定を、Google アカウントへ自動で控えます（画像は大きすぎるため入りません。画像は上の保存で控えます）。" +
                     "機種変更でデータを移すときは画像も移ります。端末の設定の「Google → バックアップ」でオンにしてください",
             ) {
                 val tries = listOf(android.content.Intent("android.settings.BACKUP_AND_RESET_SETTINGS"), android.content.Intent(android.provider.Settings.ACTION_PRIVACY_SETTINGS), android.content.Intent(android.provider.Settings.ACTION_SETTINGS))
