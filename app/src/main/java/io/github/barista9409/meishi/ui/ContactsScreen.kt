@@ -1022,6 +1022,17 @@ fun ContactDetailScreen(id: Long, onBack: () -> Unit, onOpenCard: (String) -> Un
                     Text("編集", color = c.blue, fontSize = 17.sp)
                 }
             }
+            // 年賀状などの記録（宛名印刷の帳面から）
+            val bookRecords = remember(p.lookupKey, version) { runCatching { io.github.barista9409.meishi.print.BookStore(ctx).of("c:${p.lookupKey}") }.getOrDefault(emptyList()) }
+            if (bookRecords.isNotEmpty()) Group(c) {
+                Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
+                    Text("年賀状などの記録", color = c.label, fontSize = 13.sp)
+                    bookRecords.forEach { (b, e) ->
+                        val marks = listOfNotNull("刷った".takeIf { e.printed }, "届いた".takeIf { e.got }, "相手が喪中".takeIf { e.mourn }, "刷らない".takeIf { e.skip })
+                        Text(b.title + "：" + marks.joinToString("・").ifEmpty { "まだ" }, color = c.label, fontSize = 16.sp)
+                    }
+                }
+            }
             // 宛名印刷だけの直し（連絡先には書いていないもの）
             val printKey = "c:${p.lookupKey}"
             val printFix = remember(printKey, version) { io.github.barista9409.meishi.print.PrintStore(ctx).fix(printKey) }

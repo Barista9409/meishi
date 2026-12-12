@@ -1,6 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Android 11 以前の標準バックアップ。名刺の文字情報（データベース）と設定だけ（画像は 25MB の上限を超えるため入れない） -->
+<!-- Android 11 以前の標準バックアップ。名刺の文字情報（データベース）・宛名印刷の帳面と設定だけ（画像は 25MB の上限を超えるため入れない） -->
 <full-backup-content>
     <include domain="database" path="." />
     <include domain="sharedpref" path="settings.xml" />
+    <include domain="sharedpref" path="print.xml" />
+    <include domain="file" path="books/" />
 </full-backup-content>

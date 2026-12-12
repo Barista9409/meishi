@@ -9,12 +9,8 @@ import android.graphics.Typeface
 import android.os.Build
 import java.io.File
 
-/** 差出人（はがきの左下）。送り主ごとに持つ（家族・仕事など） */
+/** 差出人（はがきの左下）。帳面ごとに持つ */
 data class Sender(
-    /** 送り主の呼び名（「家族」「仕事」など）。2つめからは年の記録の名前のうしろに付く（「年賀2026・仕事」） */
-    val profile: String = "",
-    /** この送り主でいつも使う送り先のラベル */
-    val label: String? = null,
     val show: Boolean = true,
     val postal: String = "",
     val address: List<String> = emptyList(),

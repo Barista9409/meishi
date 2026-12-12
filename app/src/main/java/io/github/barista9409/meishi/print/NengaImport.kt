@@ -5,12 +5,12 @@ import android.provider.ContactsContract
 import io.github.barista9409.meishi.contacts.ContactData
 import io.github.barista9409.meishi.contacts.ContactsReader
 import io.github.barista9409.meishi.contacts.DeviceContacts
-import io.github.barista9409.meishi.contacts.Labels
 
 /**
  * 年賀状リスト（Excel・CSV）の取り込み。連絡先の人は名前（なければ郵便番号と住所）で見つける。
- * 見つかった人：年の記録をラベルにし、空の郵便番号・住所を埋め、連名を宛名印刷に覚える（住所が違うときは書きかえず知らせる）。
- * 見つからない人：本人が選んだ人だけ、選んだアカウントに新しく作る
+ * 見つかった人：空の郵便番号・住所を埋め、連名を宛名印刷に覚える（住所が違うときは書きかえず知らせる）。
+ * 見つからない人：本人が選んだ人だけ、選んだアカウントに新しく作る。
+ * 年ごとの記録（出した・届いた・喪中）は、その年の帳面に入れる（Book.merge）
  */
 class NengaImport(private val context: Context) {
     data class Item(val row: NengaRow, val person: ContactsReader.Person?, val atena: Atena?, val byAddress: Boolean) {
@@ -18,7 +18,8 @@ class NengaImport(private val context: Context) {
         val addressDiffers: Boolean get() = atena != null && atena.address.isNotEmpty() && row.address.isNotEmpty() && !sameAddress(atena, row)
     }
 
-    data class Result(val updated: Int, val filled: Int, val created: Int)
+    /** linked：行ごとの帳面の1行分（連絡先にない・作らなかった人は null） */
+    data class Result(val updated: Int, val filled: Int, val created: Int, val linked: List<Pair<NengaRow, Book.Entry?>>)
 
     fun plan(rows: List<NengaRow>, people: List<ContactsReader.Person>): List<Item> {
         val atenas = Sources.fromContacts(context, people).associateBy { it.contactId }
@@ -34,14 +35,16 @@ class NengaImport(private val context: Context) {
     }
 
     fun apply(items: List<Item>, create: Set<Int>, acc: DeviceContacts.Acc?): Result {
-        val labels = Labels(context); val store = PrintStore(context)
+        val store = PrintStore(context)
         var updated = 0; var filled = 0; var created = 0
+        val linked = mutableListOf<Pair<NengaRow, Book.Entry?>>()
         val surnames = items.mapNotNull { it.person?.name?.split(' ', '　')?.takeIf { p -> p.size == 2 }?.get(0) }.toSet()
         items.forEachIndexed { i, it ->
             val r = it.row
+            var entry: Book.Entry? = null
             if (it.person != null) runCatching {
                 val p = it.person
-                r.records.forEach { l -> if (l !in p.labels) labels.set(listOf(p.id), l, true) }
+                entry = Book.Entry("c:${p.lookupKey}", p.name)
                 val a = it.atena
                 if (a != null) {
                     val noAddr = a.address.isEmpty()
@@ -62,14 +65,17 @@ class NengaImport(private val context: Context) {
                     id = "", name = listOf(fam, giv).filter { s -> s.isNotEmpty() }.joinToString(" "), familyName = if (giv.isNotEmpty()) fam else "", givenName = giv,
                     organizations = if (r.company.isNotEmpty()) listOf(ContactData.Org(company = r.company, department = r.department, title = r.title)) else emptyList(),
                     addresses = if (r.address.isNotEmpty()) listOf(ContactData.Address(postalCode = r.postal, street = listOf(r.address, r.building).filter { s -> s.isNotEmpty() }.joinToString(" "), type = "home")) else emptyList(),
-                    groups = r.records,
                 )
                 val raw = DeviceContacts(context).insert(acc, d)
                 created++
-                if (r.joint.isNotEmpty()) lookupOfRaw(raw)?.let { key -> store.setFix("c:$key", Atena.Fix(joint = r.joint)) }
+                lookupOfRaw(raw)?.let { key ->
+                    entry = Book.Entry("c:$key", d.name)
+                    if (r.joint.isNotEmpty()) store.setFix("c:$key", Atena.Fix(joint = r.joint))
+                }
             }
+            linked += r to entry
         }
-        return Result(updated, filled, created)
+        return Result(updated, filled, created, linked)
     }
 
     private fun lookupOfRaw(raw: Long): String? {

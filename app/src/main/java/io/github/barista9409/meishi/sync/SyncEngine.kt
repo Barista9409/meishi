@@ -46,7 +46,7 @@ class SyncEngine(private val context: Context) {
     }
 
     /** リポジトリを変えたときは、前の記録を捨てる（別のリポジトリの状態で端末の名刺を消さないため） */
-    fun reset() { stateFile.delete(); io.github.barista9409.meishi.contacts.ContactsRepoSync(context).reset() }
+    fun reset() { stateFile.delete(); io.github.barista9409.meishi.contacts.ContactsRepoSync(context).reset(); BookSync(context).reset() }
 
     /** 仕様書などで直すべきもの。GitHub の中身が前回確かめたときのままなら読みに行かない */
     private fun specChanges(gh: GitHub, tree: Map<String, String>): List<GitHub.Change> {
@@ -205,6 +205,9 @@ class SyncEngine(private val context: Context) {
         r.contacts = contacts?.first
         if (contacts?.first?.more == true) r.more = true
 
+        // 宛名印刷の帳面
+        val books = runCatching { BookSync(context).round(gh, tree, changes) }.getOrNull()
+
         // AI 向けの仕様書と入口（仕様.md・meishi.json は上書き。CLAUDE.md・AGENTS.md はアプリが書く部分だけ）
         changes += specChanges(gh, tree)
 
@@ -213,17 +216,20 @@ class SyncEngine(private val context: Context) {
             val c = r.contacts
             val msg = "アプリから同期（送った名刺 ${r.pushed}・消した名刺 ${r.deletedRemote}" + (if (shrunk > 0) "・縮めた画像 $shrunk" else "") +
                 (if (c != null && c.pushed + c.deletedRemote > 0) "・送った連絡先 ${c.pushed}・消した連絡先 ${c.deletedRemote}" else "") +
+                (if (books != null && books.first.pushed > 0) "・送った帳面 ${books.first.pushed}" else "") +
                 (if (c != null && c.vanishedHeld > 0) "・端末から消えた連絡先 ${c.vanishedHeld}（確かめ待ちなので GitHub には残す）" else "") + "）" +
                 // 消した連絡先は名前を残す（GitHub の履歴から探して戻せるように）
                 (if (c != null && c.deletedNames.isNotEmpty()) "\n\n消した連絡先：" + c.deletedNames.joinToString("、") else "")
             gh.commit(head, changes, msg)
             contacts?.second?.invoke()
+            books?.second?.invoke()
             afterCommit.forEach { (k, v) -> if (v == null) state.remove(k) else state[k] = v }
             saveState(state)
         } else {
             afterCommit.forEach { (k, v) -> if (v == null) state.remove(k) else state[k] = v }
             saveState(state)
             contacts?.second?.invoke()
+            books?.second?.invoke()
         }
         r
     }

@@ -6,18 +6,38 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class NengaTest {
-    @Test fun labels() {
-        assertEquals("年賀2026", Nenga.sent(2026)); assertEquals("年賀2026着", Nenga.got(2026)); assertEquals("喪中2026", Nenga.mourn(2026))
-        assertTrue(Nenga.isRecord("年賀2026着")); assertFalse(Nenga.isRecord("年賀状"))
+    @Test fun years() {
         assertEquals(2027, Nenga.defaultYear(2026, 12)); assertEquals(2026, Nenga.defaultYear(2026, 1))
     }
 
-    @Test fun filters() {
-        val reply = Nenga.status(listOf("年賀2026着"), 2026)
-        assertTrue(Nenga.Filter.REPLY.keep(reply)); assertTrue(Nenga.Filter.NOT_SENT.keep(reply))
-        val sent = Nenga.status(listOf("年賀2026", "年賀2026着"), 2026)
-        assertFalse(Nenga.Filter.REPLY.keep(sent)); assertFalse(Nenga.Filter.NOT_SENT.keep(sent))
-        assertFalse(Nenga.Filter.NOT_SENT.keep(Nenga.status(listOf("喪中2026"), 2026)))
+    @Test fun book() {
+        val b = Book(year = 2026, entries = listOf(
+            Book.Entry("c:a", "見本 太郎", printed = true, got = true),
+            Book.Entry("c:b", "見本 花子", got = true),
+            Book.Entry("c:c", "見本 一郎", mourn = true),
+            Book.Entry("c:d", "見本 次郎"),
+            Book.Entry("c:e", "見本 三郎", skip = true),
+        ))
+        // 刷る人：刷っていない・外していない・喪中でない
+        assertEquals(listOf("c:b", "c:d"), b.toPrint().map { it.key })
+        assertEquals(1, b.count.reply)
+        assertTrue(Book.Filter.REPLY.keep(b, b.entries[1])); assertFalse(Book.Filter.REPLY.keep(b, b.entries[0]))
+        // 寒中見舞いの帳面なら喪中の人も刷る
+        assertTrue(b.copy(kind = Book.Kind.KANCHU).toPrint().any { it.key == "c:c" })
+        // 次の年へ：出した人と届いた人（印は空に）
+        assertEquals(listOf("c:a", "c:b"), Book.carryOver(b).map { it.key })
+        assertFalse(Book.carryOver(b)[0].printed)
+        // 寒中見舞いへ：喪中の人と、届いたのに出していない人
+        assertEquals(listOf("c:b", "c:c"), Book.forKanchu(listOf(b)).map { it.key })
+        // JSON に書いて戻しても同じ
+        assertEquals(b, Book.fromJson(b.toJson()))
+    }
+
+    @Test fun merge() {
+        val b = Book(year = 2025, entries = listOf(Book.Entry("c:a", "見本 太郎", got = true)))
+        val m = Book.merge(b, listOf(Book.Entry("c:a", "見本 太郎") to Nenga.Mark(sent = true), Book.Entry("c:b", "見本 花子") to Nenga.Mark(mourn = true)))
+        assertEquals(Book.Entry("c:a", "見本 太郎", printed = true, got = true), m.entries[0])
+        assertEquals(Book.Entry("c:b", "見本 花子", mourn = true), m.entries[1])
     }
 
     @Test fun parseList() {
@@ -34,11 +54,11 @@ class NengaTest {
         assertEquals("東京都見本区1−2−3", r[0].address)
         assertEquals("サンプルハイツ101", r[0].building)
         assertEquals(listOf("花子"), r[0].joint)
-        assertEquals(listOf("年賀2023", "年賀2023着", "年賀2025"), r[0].records)
+        assertEquals(mapOf(2023 to Nenga.Mark(sent = true, got = true), 2025 to Nenga.Mark(sent = true)), r[0].years)
         // 名が空白なしでつながっているときは姓にまとめて入る。郵便番号の頭の0を戻す。その年が喪中
         assertEquals("見本花子" to "", r[1].family to r[1].given)
         assertEquals("0600001", r[1].postal)
-        assertEquals(listOf("喪中2025"), r[1].records)
+        assertEquals(mapOf(2025 to Nenga.Mark(mourn = true)), r[1].years)
         assertEquals("株式会社サンプル", r[1].company)
     }
 }

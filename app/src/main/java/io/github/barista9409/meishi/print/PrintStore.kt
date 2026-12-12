@@ -8,38 +8,22 @@ import org.json.JSONObject
 class PrintStore(context: Context) {
     private val p = context.getSharedPreferences("print", Context.MODE_PRIVATE)
 
-    /** 送り主（差出人）の一覧。最初の1つが「いつもの」送り主 */
-    var senders: List<Sender>
-        get() = runCatching {
-            val arr = p.getString("senders", null)?.let(::JSONArray)
-            if (arr == null) listOf(parseSender(JSONObject(p.getString("sender", "{}")!!)).let { it.copy(profile = it.profile.ifEmpty { "いつもの" }) })
-            else (0 until arr.length()).map { parseSender(arr.getJSONObject(it)) }.ifEmpty { listOf(Sender(profile = "いつもの")) }
-        }.getOrDefault(listOf(Sender(profile = "いつもの")))
-        set(list) { p.edit().putString("senders", JSONArray(list.map(::senderJson)).toString()).apply() }
-
-    /** 選んでいる送り主の番号 */
-    var current: Int get() = p.getInt("sender_index", 0).coerceIn(0, senders.size - 1); set(v) { p.edit().putInt("sender_index", v).apply() }
-
-    /** 選んでいる送り主 */
+    /** 新しい帳面の差出人のひな形（最後に使った差出人） */
     var sender: Sender
-        get() = senders[current]
-        set(s) { senders = senders.toMutableList().also { it[current] = s } }
-
-    /** 年の記録の名前のうしろに付ける送り主（最初の送り主は付けない） */
-    fun profileTag(i: Int = current): String? = if (i == 0) null else senders.getOrNull(i)?.profile
-
-    private fun parseSender(o: JSONObject) = Sender(o.optString("profile"), o.optString("label").ifEmpty { null }, o.optBoolean("show", true), o.optString("postal"),
-        strings(o.optJSONArray("address")), o.optString("family"), o.optString("given"), strings(o.optJSONArray("joint")))
-
-    private fun senderJson(s: Sender) = JSONObject().put("profile", s.profile).put("label", s.label ?: "").put("show", s.show).put("postal", s.postal)
-        .put("address", JSONArray(s.address)).put("family", s.family).put("given", s.given).put("joint", JSONArray(s.joint))
+        get() = runCatching {
+            val o = JSONObject(p.getString("sender", "{}")!!)
+            Sender(o.optBoolean("show", true), o.optString("postal"), strings(o.optJSONArray("address")),
+                o.optString("family"), o.optString("given"), strings(o.optJSONArray("joint")))
+        }.getOrDefault(Sender())
+        set(s) { p.edit().putString("sender", JSONObject().put("show", s.show).put("postal", s.postal).put("address", JSONArray(s.address))
+            .put("family", s.family).put("given", s.given).put("joint", JSONArray(s.joint)).toString()).apply() }
 
     /** 印刷のずれの直し（mm。右・下が +） */
     var offsetX: Float get() = p.getFloat("ox", 0f); set(v) { p.edit().putFloat("ox", v).apply() }
     var offsetY: Float get() = p.getFloat("oy", 0f); set(v) { p.edit().putFloat("oy", v).apply() }
 
     /** 編集で「連絡先（名刺）も直す」を選んだか（次に開いたときも同じほうを選んでおく） */
-    var toSource: Boolean get() = p.getBoolean("to_source", false); set(v) { p.edit().putBoolean("to_source", v).apply() }
+    var toSource: Boolean get() = p.getBoolean("to_source", true); set(v) { p.edit().putBoolean("to_source", v).apply() }
 
     /** 宛名のフォント（Postcard.fonts の ID） */
     var font: String get() = p.getString("font", "serif")!!; set(v) { p.edit().putString("font", v).apply() }
