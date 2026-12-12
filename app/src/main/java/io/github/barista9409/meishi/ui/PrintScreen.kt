@@ -21,6 +21,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.*
@@ -39,6 +40,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.barista9409.meishi.contacts.ContactsReader
 import io.github.barista9409.meishi.print.Atena
+import io.github.barista9409.meishi.print.ContactWrite
 import io.github.barista9409.meishi.print.Postcard
 import io.github.barista9409.meishi.print.PrintDoc
 import io.github.barista9409.meishi.print.PrintStore
@@ -63,7 +65,8 @@ fun PrintScreen(vm: MainViewModel) {
     var people by remember { mutableStateOf<List<ContactsReader.Person>?>(null) }
     val cards by vm.all.collectAsState()
     var version by remember { mutableIntStateOf(0) }
-    LaunchedEffect(Unit) { people = withContext(Dispatchers.IO) { runCatching { if (ContactsReader.canRead(ctx)) ContactsReader(ctx).all() else null }.getOrNull() } }
+    var reload by remember { mutableIntStateOf(0) }
+    LaunchedEffect(reload) { people = withContext(Dispatchers.IO) { runCatching { if (ContactsReader.canRead(ctx)) ContactsReader(ctx).all() else null }.getOrNull() } }
 
     val labels: Map<String, Int> = remember(source, people, cards) {
         (if (source == 0) people.orEmpty().flatMap { it.labels } else cards.flatMap { it.tagList }).groupingBy { it }.eachCount()
@@ -87,7 +90,39 @@ fun PrintScreen(vm: MainViewModel) {
 
     if (preview && chosen.isNotEmpty()) { PreviewPane(chosen, store, label.orEmpty(), c) { preview = false }; return }
 
-    Column(Modifier.fillMaxSize().background(c.bg)) {
+    editing?.let { a ->
+        AtenaEditor(a, store.fix(a.key), store, c, if (source == 0) "連絡先" else "名刺", onDismiss = { editing = null },
+            onReset = { val f = store.fix(a.key); store.setFix(a.key, if (f?.skip == true) Atena.Fix(skip = true) else null); editing = null; version++ }) { edited, toSource ->
+            val skip = store.fix(a.key)?.skip ?: false
+            editing = null
+            if (!toSource) { store.setFix(a.key, a.diff(edited, skip)); version++; return@AtenaEditor }
+            // 連絡先・名刺も直す：もとの側に書き、宛名印刷だけのもの（敬称・連名・所属先を入れるか）だけ覚えておく
+            val printOnly = a.diff(edited, skip)?.let { Atena.Fix(honorific = it.honorific, joint = it.joint, showOrg = it.showOrg, skip = skip) }
+            scope.launch {
+                val ok = withContext(Dispatchers.IO) {
+                    runCatching {
+                        if (source == 0) ContactWrite.apply(ctx, a, edited)
+                        else cards.firstOrNull { "n:${it.uid}" == a.key }?.let { card ->
+                            vm.save(card.copy(name = listOf(edited.family, edited.given).filter { it.isNotBlank() }.joinToString(" "), company = edited.company,
+                                department = edited.department, postalCode = edited.postal, address = edited.address.joinToString(" "))); true
+                        } ?: false
+                    }.getOrDefault(false)
+                }
+                if (ok) {
+                    store.setFix(a.key, printOnly)
+                    if (source == 0) io.github.barista9409.meishi.sync.SyncWorker.requestSoon(ctx)
+                    reload++
+                } else {
+                    store.setFix(a.key, a.diff(edited, skip))
+                    Toast.makeText(ctx, "連絡先を直せなかったので、宛名印刷だけに覚えました（読むだけのアカウントかもしれません）", Toast.LENGTH_LONG).show()
+                }
+                version++
+            }
+        }
+        return
+    }
+
+    Column(Modifier.fillMaxSize().background(c.bg).statusBarsPadding()) {
         Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("宛名印刷", Modifier.weight(1f), fontSize = 34.sp, fontWeight = FontWeight.Bold, color = c.label)
             IconButton(onClick = { senderOpen = true }) { Icon(Icons.Default.Settings, "差出人と印刷の設定", tint = c.blue) }
@@ -144,7 +179,6 @@ fun PrintScreen(vm: MainViewModel) {
 
     if (pick) LabelPickSheet(labels, label, c, onDismiss = { pick = false }, onEdit = {}, onNew = {}, noun = "送り先のラベル", total = null,
         editable = false) { pick = false; label = it }
-    editing?.let { a -> AtenaDialog(a, store.fix(a.key), onDismiss = { editing = null }) { f -> store.setFix(a.key, f); editing = null; version++ } }
     if (senderOpen) SenderDialog(store, onDismiss = { senderOpen = false })
 }
 
@@ -153,61 +187,121 @@ private fun Hint(c: Ios, text: String) {
     Text(text, Modifier.fillMaxWidth().padding(32.dp), color = c.sub, fontSize = 15.sp, textAlign = TextAlign.Center)
 }
 
-/** 1人分の宛名を直す（敬称・連名・郵便番号・住所） */
+/**
+ * 1人分の宛名を直す画面。上に見本（打つたびに変わる）、下に全部の項目。
+ * 名前・所属先・郵便番号・住所は「宛名印刷だけ」か「連絡先（名刺）も直す」かを選べる。敬称・連名・所属先を入れるかは宛名印刷だけのもの
+ */
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
-private fun AtenaDialog(a: Atena, f: Atena.Fix?, onDismiss: () -> Unit, onDone: (Atena.Fix?) -> Unit) {
-    val now = a.with(f)
+private fun AtenaEditor(a: Atena, f: Atena.Fix?, store: PrintStore, c: Ios, sourceName: String, onDismiss: () -> Unit,
+                        onReset: () -> Unit, onDone: (edited: Atena, toSource: Boolean) -> Unit) {
+    val ctx = LocalContext.current
+    BackHandler(onBack = onDismiss)
+    val now = remember(a, f) { a.with(f) }
+    var family by remember { mutableStateOf(now.family) }
+    var given by remember { mutableStateOf(now.given) }
     var hon by remember { mutableStateOf(now.honorific) }
-    var joint by remember { mutableStateOf(now.joint.joinToString("、")) }
+    var joint by remember { mutableStateOf(now.joint) }
+    var newJoint by remember { mutableStateOf("") }
+    var org by remember { mutableStateOf(now.showOrg) }
+    var company by remember { mutableStateOf(now.company) }
+    var dept by remember { mutableStateOf(now.department) }
     var postal by remember { mutableStateOf(now.postal) }
     var l1 by remember { mutableStateOf(now.address.getOrElse(0) { "" }) }
     var l2 by remember { mutableStateOf(now.address.getOrElse(1) { "" }) }
-    var org by remember { mutableStateOf(now.showOrg) }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(listOf(a.family, a.given).filter { it.isNotBlank() }.joinToString(" ")) },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("敬称", style = MaterialTheme.typography.labelLarge)
+    var toSource by remember { mutableStateOf(false) }
+    val edited = now.copy(family = family.trim(), given = given.trim(), honorific = hon, joint = (joint + Atena.parseJoint(newJoint)).distinct(), showOrg = org,
+        company = company.trim(), department = dept.trim(), postal = postal.trim(), address = listOf(l1.trim(), l2.trim()).filter { it.isNotEmpty() })
+    // もとの連絡先・名刺に書ける項目を変えたか
+    val sourceChanged = a.diff(edited)?.touchesSource == true
+    val sender = remember { store.sender }
+    val font = remember { store.font }
+    var bmp by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
+    LaunchedEffect(edited) {
+        kotlinx.coroutines.delay(150)
+        bmp = withContext(Dispatchers.Default) { Postcard.preview(ctx, edited, sender, 700, store.offsetX, store.offsetY, font) }
+    }
+    Column(Modifier.fillMaxSize().background(c.grouped).statusBarsPadding().navigationBarsPadding().imePadding()) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            TextButton(onClick = onDismiss) { Text("やめる") }
+            Text(a.label, Modifier.weight(1f), textAlign = TextAlign.Center, color = c.label, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            TextButton(onClick = { onDone(edited, toSource && sourceChanged) }) { Text("保存", fontWeight = FontWeight.Bold) }
+        }
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+            // 見本
+            Box(Modifier.fillMaxWidth().height(300.dp).padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
+                bmp?.let { Image(it.asImageBitmap(), "この人の見本", Modifier.fillMaxHeight().aspectRatio(Postcard.W / Postcard.H).border(0.5.dp, c.line)) }
+            }
+            val warn = edited.problems
+            if (warn.isNotEmpty()) Text("⚠ " + warn.joinToString("・"), Modifier.padding(horizontal = 16.dp), color = Color(0xFFFF9500), fontSize = 13.sp)
+
+            Section("名前", c) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(family, { family = it }, Modifier.weight(1f), label = { Text("姓") }, singleLine = true)
+                    OutlinedTextField(given, { given = it }, Modifier.weight(1f), label = { Text("名") }, singleLine = true)
+                }
+                // 姓と名がつながっているとき：区切る場所を押すだけで分ける
+                val joined = (family + given).replace(Regex("[ 　]"), "")
+                if (given.isBlank() && joined.length in 2..8 && !Atena.looksOrg(joined)) {
+                    Text("姓と名が分かれていません。区切る場所を選んでください", color = c.sub, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp))
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        (1 until joined.length).forEach { i ->
+                            AssistChip(onClick = { family = joined.substring(0, i); given = joined.substring(i) }, label = { Text(joined.substring(0, i) + "｜" + joined.substring(i)) })
+                        }
+                    }
+                }
+            }
+            Section("敬称", c) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     listOf("様", "御中", "殿", "先生", "御一同様", "御家族様").forEach { h -> FilterChip(hon == h, onClick = { hon = h }, label = { Text(h) }) }
                 }
-                if (a.company.isNotBlank() || a.department.isNotBlank()) Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text("所属先を宛名に入れる")
-                        Text(listOf(a.company, a.department).filter { it.isNotBlank() }.joinToString(" "), fontSize = 12.sp)
-                    }
+            }
+            Section("連名（同じはがきに並べる人）", c) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    joint.forEach { j -> InputChip(true, onClick = { joint = joint - j }, label = { Text(j) },
+                        trailingIcon = { Icon(Icons.Default.Close, "外す", Modifier.size(16.dp)) }) }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedTextField(newJoint, { newJoint = it }, Modifier.weight(1f), label = { Text("名を足す（姓が違う人は「姓 名」）") }, singleLine = true)
+                    TextButton(onClick = { joint = (joint + Atena.parseJoint(newJoint)).distinct(); newJoint = "" }, enabled = newJoint.isNotBlank()) { Text("足す") }
+                }
+            }
+            Section("所属先", c) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("宛名に入れる（自宅あてなら外す）", Modifier.weight(1f), color = c.label)
                     Switch(org, { org = it })
                 }
-                OutlinedTextField(joint, { joint = it }, Modifier.fillMaxWidth(), label = { Text("連名（名だけ。「、」で区切る）") },
-                    supportingText = { Text("例：花子、一郎。姓が違う人は「見本 花子」") })
-                OutlinedTextField(postal, { postal = it }, Modifier.fillMaxWidth(), label = { Text("郵便番号") }, singleLine = true)
+                if (org) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(company, { company = it }, Modifier.weight(1f), label = { Text("会社など") }, singleLine = true)
+                    OutlinedTextField(dept, { dept = it }, Modifier.weight(1f), label = { Text("部署") }, singleLine = true)
+                }
+            }
+            Section("住所", c) {
+                OutlinedTextField(postal, { postal = it }, Modifier.width(180.dp), label = { Text("郵便番号") }, singleLine = true, placeholder = { Text("100-0001") },
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number))
                 OutlinedTextField(l1, { l1 = it }, Modifier.fillMaxWidth(), label = { Text("住所（番地まで）") })
-                OutlinedTextField(l2, { l2 = it }, Modifier.fillMaxWidth(), label = { Text("住所の2行目（建物・部屋）") })
-                Text("ここで直した分は宛名印刷だけで使い、連絡先・名刺は変えません。来年も使います", fontSize = 12.sp)
+                OutlinedTextField(l2, { l2 = it }, Modifier.fillMaxWidth(), label = { Text("2行目（建物・部屋）") })
             }
-        },
-        confirmButton = {
-            TextButton(onClick = {
-                val addr = listOf(l1.trim(), l2.trim()).filter { it.isNotEmpty() }
-                onDone(Atena.Fix(
-                    honorific = hon.takeIf { it != a.honorific },
-                    joint = Atena.parseJoint(joint).takeIf { it != a.joint },
-                    postal = postal.trim().takeIf { it != a.postal },
-                    address = addr.takeIf { it != a.address },
-                    skip = f?.skip ?: false,
-                    showOrg = org.takeIf { it != a.showOrg },
-                ))
-            }) { Text("決める") }
-        },
-        dismissButton = {
-            Row {
-                if (f != null) TextButton(onClick = { onDone(if (f.skip) Atena.Fix(skip = true) else null) }) { Text("元に戻す") }
-                TextButton(onClick = onDismiss) { Text("やめる") }
+            if (sourceChanged) Section("直す先", c) {
+                listOf(false to "宛名印刷だけ（$sourceName はそのまま）", true to "$sourceName も直す").forEach { (v, t) ->
+                    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable { toSource = v }.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        RadioButton(toSource == v, { toSource = v }); Text(t, color = c.label)
+                    }
+                }
+                Text(if (toSource) "名前・所属先・住所を$sourceName に書きます。敬称・連名は宛名印刷だけに残ります"
+                     else "宛名印刷だけの直しは$sourceName の画面の「宛名印刷」にも出ます", color = c.sub, fontSize = 12.sp)
             }
-        },
-    )
+            Text("直した分は覚えておき、次に印刷するときも使います（端末の中だけ）", Modifier.padding(16.dp), color = c.sub, fontSize = 12.sp)
+            if (f != null && f != Atena.Fix(skip = f.skip)) TextButton(onClick = onReset, modifier = Modifier.padding(horizontal = 8.dp)) { Text("宛名印刷だけの直しを消して、もとに戻す", color = Color(0xFFFF3B30)) }
+        }
+    }
+}
+
+@Composable
+private fun Section(title: String, c: Ios, content: @Composable ColumnScope.() -> Unit) {
+    Text(title, Modifier.padding(start = 32.dp, top = 16.dp, bottom = 4.dp), color = c.sub, fontSize = 13.sp)
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).clip(RoundedCornerShape(10.dp)).background(c.card).padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp), content = content)
 }
 
 /** 差出人（はがきの左下）と、印刷のずれの直し */

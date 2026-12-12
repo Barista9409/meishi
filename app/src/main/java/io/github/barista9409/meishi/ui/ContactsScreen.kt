@@ -1022,6 +1022,17 @@ fun ContactDetailScreen(id: Long, onBack: () -> Unit, onOpenCard: (String) -> Un
                     Text("編集", color = c.blue, fontSize = 17.sp)
                 }
             }
+            // 宛名印刷だけの直し（連絡先には書いていないもの）
+            val printKey = "c:${p.lookupKey}"
+            val printFix = remember(printKey, version) { io.github.barista9409.meishi.print.PrintStore(ctx).fix(printKey) }
+            if (printFix != null) Group(c) {
+                Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
+                    Text("宛名印刷だけの直し", color = c.label, fontSize = 13.sp)
+                    printFix.describe().forEach { Text(it, color = c.label, fontSize = 17.sp) }
+                }
+                Divider(c)
+                Link("宛名印刷だけの直しを消す", c) { io.github.barista9409.meishi.print.PrintStore(ctx).setFix(printKey, null); version++ }
+            }
             Group(c) {
                 if (p.cardUid != null) { Link("名刺を見る", c) { onOpenCard(p.cardUid) }; Divider(c) }
                 Link("連絡先アプリで開く", c) { launch(ctx, Intent(Intent.ACTION_VIEW, ContactsReader.viewUri(p))) }

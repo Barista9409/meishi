@@ -26,8 +26,9 @@ class PrintStore(context: Context) {
 
     fun fix(key: String): Atena.Fix? = runCatching {
         val o = JSONObject(p.getString("fix:$key", null) ?: return null)
-        Atena.Fix(o.optString("honorific").ifEmpty { null }, o.optJSONArray("joint")?.let(::strings), o.optString("postal").ifEmpty { null },
-            o.optJSONArray("address")?.let(::strings), o.optBoolean("skip"), if (o.has("showOrg")) o.optBoolean("showOrg") else null)
+        Atena.Fix(o.optString("honorific").ifEmpty { null }, o.optJSONArray("joint")?.let(::strings), o.str("postal"),
+            o.optJSONArray("address")?.let(::strings), o.optBoolean("skip"), if (o.has("showOrg")) o.optBoolean("showOrg") else null,
+            o.str("family"), o.str("given"), o.str("company"), o.str("department"))
     }.getOrNull()
 
     fun setFix(key: String, f: Atena.Fix?) {
@@ -35,8 +36,11 @@ class PrintStore(context: Context) {
         p.edit().putString("fix:$key", JSONObject().apply {
             f.honorific?.let { put("honorific", it) }; f.joint?.let { put("joint", JSONArray(it)) }
             f.postal?.let { put("postal", it) }; f.address?.let { put("address", JSONArray(it)) }; put("skip", f.skip); f.showOrg?.let { put("showOrg", it) }
+            f.family?.let { put("family", it) }; f.given?.let { put("given", it) }; f.company?.let { put("company", it) }; f.department?.let { put("department", it) }
         }.toString()).apply()
     }
+
+    private fun JSONObject.str(k: String): String? = if (has(k)) optString(k) else null
 
     private fun strings(a: JSONArray?): List<String> = a?.let { (0 until it.length()).map(it::getString) }.orEmpty()
 }

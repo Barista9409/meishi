@@ -44,15 +44,22 @@ object Postcard {
 
     private val cache = mutableMapOf<String, Typeface>()
 
-    /** 選べるフォント（ID・名前）：明朝・ゴシックと、本人が足したフォント */
+    /** アプリに入れてあるフォント（SIL OFL 1.1。JIS 第1・第2水準に絞ってある。ない字は端末の字で出る） */
+    private val BUNDLED = listOf(
+        "YujiSyuku.ttf" to "毛筆・楷書", "YujiBoku.ttf" to "毛筆・太字", "ZenKurenaido.ttf" to "筆ペン",
+        "KleeOne.ttf" to "手書き", "ShipporiMincho.ttf" to "明朝・上品",
+    )
+
+    /** 選べるフォント（ID・名前）：明朝・ゴシック・アプリに入れたフォントと、本人が足したフォント */
     fun fonts(context: Context): List<Pair<String, String>> =
-        listOf("serif" to "明朝", "sans" to "ゴシック") + (File(context.filesDir, "fonts").listFiles()?.sortedBy { it.name }?.map { "file:${it.name}" to it.nameWithoutExtension }.orEmpty())
+        listOf("serif" to "明朝", "sans" to "ゴシック") + BUNDLED.map { (f, n) -> "asset:$f" to n } + (File(context.filesDir, "fonts").listFiles()?.sortedBy { it.name }?.map { "file:${it.name}" to it.nameWithoutExtension }.orEmpty())
 
     /** フォント（id は fonts() の ID。なければ明朝。端末に明朝がなければふつうの字） */
     fun typeface(context: Context, id: String = "serif"): Typeface = cache.getOrPut(id) {
         runCatching {
             when {
                 id.startsWith("file:") -> Typeface.createFromFile(File(File(context.filesDir, "fonts"), id.removePrefix("file:")))
+                id.startsWith("asset:") -> Typeface.createFromAsset(context.assets, "fonts/" + id.removePrefix("asset:"))
                 else -> {
                     val key = if (id == "sans") "SansCJK" else "SerifCJK"
                     if (Build.VERSION.SDK_INT >= 29) {

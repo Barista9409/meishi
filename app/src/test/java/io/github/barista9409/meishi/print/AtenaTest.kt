@@ -38,4 +38,21 @@ class AtenaTest {
         assertEquals(listOf("花子", "一郎"), Atena.parseJoint("花子、一郎"))
         assertEquals(listOf("見本 花子"), Atena.parseJoint(" 見本 花子 ,"))
     }
+
+    @Test fun splitByKnownSurname() {
+        assertEquals("見本" to "太郎", Atena.splitKnown("見本太郎", listOf("見", "見本", "サンプル")))
+        assertEquals(null, Atena.splitKnown("見本", listOf("見本")))            // 名が残らない
+        assertEquals(null, Atena.splitKnown("見本 太郎", listOf("見本")))       // 空白があるものは別の決まりで
+        assertEquals(null, Atena.splitKnown("見本株式会社", listOf("見本")))    // 組織は分けない
+    }
+
+    @Test fun diffKeepsOnlyChanges() {
+        val a = Atena("k", "見本 太郎", "1000001", listOf("東京都見本区1-2-3"), "株式会社サンプル", "", "見本", "太郎", emptyList(), "様")
+        assertEquals(null, a.diff(a))
+        val f = a.diff(a.copy(honorific = "御家族様", postal = "1000002"))!!
+        assertEquals("御家族様", f.honorific); assertEquals("1000002", f.postal); assertEquals(null, f.family)
+        assertTrue(f.touchesSource)
+        assertEquals(a.copy(honorific = "御家族様", postal = "1000002"), a.with(f))
+        assertFalse(Atena.Fix(honorific = "様", joint = listOf("花子")).touchesSource)
+    }
 }

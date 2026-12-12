@@ -43,6 +43,10 @@ object Sources {
                 }
             }
         }
+        // ほかの人の姓（姓と名が分かれている人から）。つながった名前を分けるのに使う
+        val surnames = mutableSetOf<String>()
+        context.contentResolver.query(Data.CONTENT_URI, arrayOf(Data.DATA2, Data.DATA3), "${Data.MIMETYPE} = ? AND ${Data.DATA2} <> '' AND ${Data.DATA3} <> ''",
+            arrayOf(StructuredName.CONTENT_ITEM_TYPE), null)?.use { c -> while (c.moveToNext()) c.getString(1)?.trim()?.takeIf { it.isNotEmpty() && ' ' !in it }?.let { surnames += it } }
         return people.map { p ->
             var (family, given) = fam[p.id] ?: ("" to "")
             if (family.isEmpty() && given.isEmpty()) family = p.name
@@ -54,6 +58,8 @@ object Sources {
                     bySpace.size == 2 -> { family = bySpace[0]; given = bySpace[1] }
                     // 表示名が「姓 名」で、姓の欄が表示名から空白を抜いたものなら、表示名で分ける
                     byName.size == 2 && family == byName[0] + byName[1] -> { family = byName[0]; given = byName[1] }
+                    // 空白もないときは、ほかの人の姓で分ける（「見本」がいれば「見本太郎」→「見本」「太郎」）
+                    else -> Atena.splitKnown(family, surnames)?.let { (f, g) -> family = f; given = g }
                 }
             }
             val (company, dept) = org[p.id] ?: ("" to "")
@@ -61,7 +67,7 @@ object Sources {
             Atena("c:${p.lookupKey}", p.name, zip, Atena.splitAddress(addr),
                 if (company == family) "" else company, dept, family, given, emptyList(), Atena.honorificFor(family, given),
                 // 自宅の住所あてなら所属先は入れない（仕事の住所か、住所の種類が自宅でないときだけ入れる）
-                showOrg = p.id !in home)
+                showOrg = p.id !in home, contactId = p.id)
         }
     }
 

@@ -23,6 +23,8 @@ data class Atena(
     val honorific: String,
     /** 会社・部署を宛名に入れるか（自宅あての年賀状では入れないことが多い） */
     val showOrg: Boolean = true,
+    /** 端末の連絡先の ID（連絡先から作ったときだけ。連絡先そのものを直すのに使う） */
+    val contactId: Long = 0,
 ) {
     /** 足りないもの（あれば警告） */
     val problems: List<String> get() = buildList {
@@ -31,7 +33,7 @@ data class Atena(
         if (family.isBlank() && given.isBlank()) add("名前がありません")
     }
 
-    /** 本人が手で直した分 */
+    /** 本人が手で直した分（宛名印刷だけで使う。null はもとのまま） */
     data class Fix(
         val honorific: String? = null,
         val joint: List<String>? = null,
@@ -39,12 +41,46 @@ data class Atena(
         val address: List<String>? = null,
         val skip: Boolean = false,
         val showOrg: Boolean? = null,
-    )
+        val family: String? = null,
+        val given: String? = null,
+        val company: String? = null,
+        val department: String? = null,
+    ) {
+        /** 連絡先・名刺そのものに書ける項目を直しているか */
+        val touchesSource: Boolean get() = listOf(postal, family, given, company, department).any { it != null } || address != null
+
+        /** 連絡先の画面に出す説明（「敬称：御家族様」など） */
+        fun describe(): List<String> = buildList {
+            if (family != null || given != null) add("名前：" + listOfNotNull(family, given).joinToString(" "))
+            honorific?.let { add("敬称：$it") }
+            joint?.let { add("連名：" + it.joinToString("、").ifEmpty { "なし" }) }
+            showOrg?.let { add(if (it) "所属先を入れる" else "所属先を入れない") }
+            if (company != null || department != null) add("所属先：" + listOfNotNull(company, department).joinToString(" "))
+            postal?.let { add("郵便番号：$it") }
+            address?.let { add("住所：" + it.joinToString(" ")) }
+            if (skip) add("印刷しない")
+        }
+    }
 
     fun with(f: Fix?): Atena = if (f == null) this else copy(
         honorific = f.honorific ?: honorific, joint = f.joint ?: joint,
         postal = f.postal ?: postal, address = f.address ?: address, showOrg = f.showOrg ?: showOrg,
+        family = f.family ?: family, given = f.given ?: given, company = f.company ?: company, department = f.department ?: department,
     )
+
+    /** 直したあと（edited）との違い。skip はそのまま引き継ぐ */
+    fun diff(edited: Atena, skip: Boolean = false): Fix? = Fix(
+        honorific = edited.honorific.takeIf { it != honorific },
+        joint = edited.joint.takeIf { it != joint },
+        postal = edited.postal.takeIf { it != postal },
+        address = edited.address.takeIf { it != address },
+        skip = skip,
+        showOrg = edited.showOrg.takeIf { it != showOrg },
+        family = edited.family.takeIf { it != family },
+        given = edited.given.takeIf { it != given },
+        company = edited.company.takeIf { it != company },
+        department = edited.department.takeIf { it != department },
+    ).takeIf { it != Fix() }
 
     companion object {
         fun digits(s: String) = s.map { if (it in '０'..'９') '0' + (it - '０') else it }.filter { it.isDigit() }.joinToString("")
@@ -86,6 +122,15 @@ data class Atena(
             if (t.isEmpty()) return emptyList()
             val parts = t.split(Regex("[ 　]+"), limit = 2)
             return if (parts.size == 2 && parts[0].any { it.isDigit() || it in "０１２３４５６７８９" }) listOf(parts[0], parts[1]) else listOf(t)
+        }
+
+        /**
+         * 姓と名がつながった名前（「見本太郎」）を、ほかの人の姓（「見本」）で分ける。長い姓を先に。分けられなければ null
+         */
+        fun splitKnown(name: String, surnames: Collection<String>): Pair<String, String>? {
+            val n = name.trim()
+            if (n.isEmpty() || n.any { it == ' ' || it == '　' } || looksOrg(n)) return null
+            return surnames.filter { it.length in 1 until n.length && n.startsWith(it) }.maxByOrNull { it.length }?.let { it to n.substring(it.length) }
         }
 
         /** 「花子、一郎」などを連名の並びに */

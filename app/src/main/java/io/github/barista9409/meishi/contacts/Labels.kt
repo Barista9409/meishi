@@ -90,7 +90,7 @@ class Labels(private val context: Context) {
     }
 
     /** 書き込める raw（連絡先 ID・raw ID）。読むだけのアカウントと SIM は除く */
-    private fun writableRaws(where: String?): List<Pair<Long, Long>> {
+    internal fun writableRaws(where: String?): List<Pair<Long, Long>> {
         val readOnly = DeviceContacts(context).readOnlyTypes()
         val out = mutableListOf<Pair<Long, Long>>()
         cr.query(RawContacts.CONTENT_URI, arrayOf(RawContacts.CONTACT_ID, RawContacts._ID, RawContacts.ACCOUNT_TYPE),
