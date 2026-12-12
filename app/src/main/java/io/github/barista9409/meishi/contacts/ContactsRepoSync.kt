@@ -74,8 +74,12 @@ class ContactsRepoSync(private val context: Context) {
     suspend fun round(gh: GitHub, tree: Map<String, String>, changes: MutableList<GitHub.Change>, progress: (String) -> Unit): Pair<Result, () -> Unit> {
         val r = Result()
         progress("連絡先を確かめています")
-        val raws = device.readAll()
-        val accounts = device.accounts()
+        // オフにしたアカウント（最初は Google Meet などのアプリ）は同期しない
+        val settings = SyncSettings(context)
+        val raws = device.readAll().filter { settings.accountOn(it.acc.folder, it.acc.isApp) }
+        val all = device.accounts()
+        val accounts = all.filterValues { settings.accountOn(it.folder, it.isApp) }
+        val offFolders = all.keys - accounts.keys
         val state = loadState()
         val firstRun = !prefs.getBoolean(STARTED, false)
         val after = mutableMapOf<String, ContactsPlan.Known?>()
@@ -97,6 +101,8 @@ class ContactsRepoSync(private val context: Context) {
             if (!path.startsWith(DIR) || !path.endsWith(".json")) continue
             val parts = path.removePrefix(DIR).split('/')
             if (parts.size != 2) continue
+            // オフにしたアカウントのファイルは GitHub から消す（端末の連絡先はそのまま）
+            if (parts[0] in offFolders) { changes += GitHub.Change(path, delete = true); r.deletedRemote++; state.remove(parts[1].removeSuffix(".json")); continue }
             val id = parts[1].removeSuffix(".json")
             val known = state[id]
             // 同じ id が2つのフォルダにあるとき（移さずに写した）は、前回のフォルダのほうを使う
@@ -283,7 +289,16 @@ class ContactsRepoSync(private val context: Context) {
     /** バックアップ用：端末の連絡先を、GitHub と同じ ID でフォルダ（アカウント）ごとに */
     fun snapshot(): List<Pair<DeviceContacts.Acc, ContactData>> {
         val byRaw = loadState().entries.associate { it.value.raw to it.key }
-        return device.readAll().map { raw -> raw.acc to raw.data.copy(id = byRaw[raw.rawId] ?: raw.sourceId?.let { ContactData.safeName(it) } ?: "r${raw.rawId}") }
+        val settings = SyncSettings(context)
+        return device.readAll().filter { settings.accountOn(it.acc.folder, it.acc.isApp) }.map { raw -> raw.acc to raw.data.copy(id = byRaw[raw.rawId] ?: raw.sourceId?.let { ContactData.safeName(it) } ?: "r${raw.rawId}") }
+    }
+
+    /** 設定に出すアカウントの一覧（アカウント・人数） */
+    fun accountList(): List<Pair<DeviceContacts.Acc, Int>> {
+        val counts = device.readAll().groupingBy { it.acc.folder }.eachCount()
+        return device.accounts().values.map { it to (counts[it.folder] ?: 0) }
+            .filter { it.second > 0 || it.first.type == ContactsSync.GOOGLE }
+            .sortedWith(compareBy({ it.first.isApp }, { it.first.folder == DeviceContacts.DEVICE }, { it.first.label }))
     }
 
     // ---- 消すのを待っているもの ----

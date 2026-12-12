@@ -333,6 +333,27 @@ fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit, onImport: () -> Unit, 
                 if (syncContacts && !contactsAllowed) {
                     ClickRow("連絡先の許可をもらう", "許可がないと連絡先は同期しません") { contactsPermission.launch(io.github.barista9409.meishi.contacts.ContactsSync.PERMISSIONS) }
                 }
+                if (syncContacts && contactsAllowed) {
+                    // アカウントごとのオン・オフ（Google Meet などのアプリが作る連絡先は最初オフ）
+                    var accountRows by remember { mutableStateOf<List<Pair<io.github.barista9409.meishi.contacts.DeviceContacts.Acc, Int>>>(emptyList()) }
+                    var accountVersion by remember { mutableStateOf(0) }
+                    LaunchedEffect(accountVersion) {
+                        accountRows = withContext(Dispatchers.IO) { runCatching { io.github.barista9409.meishi.contacts.ContactsRepoSync(ctx).accountList() }.getOrDefault(emptyList()) }
+                    }
+                    if (accountRows.isNotEmpty()) Note("同期するアカウント。オフにすると、そのアカウントの連絡先を GitHub から消します（端末の連絡先は消えません）")
+                    accountRows.forEach { (acc, n) ->
+                        val on = sync.accountOn(acc.folder, acc.isApp)
+                        SwitchRow(
+                            "${acc.label}（$n 人）",
+                            when {
+                                acc.isApp -> "アプリが自動で作る連絡先（GitHub のフォルダ：${acc.folder}）"
+                                acc.folder == io.github.barista9409.meishi.contacts.DeviceContacts.DEVICE -> "この端末だけの連絡先（フォルダ：${acc.folder}）"
+                                else -> "Google アカウント（フォルダ：${acc.folder}）"
+                            },
+                            on,
+                        ) { sync.setAccountOn(acc.folder, it); accountVersion++; io.github.barista9409.meishi.sync.SyncWorker.runNow(ctx) }
+                    }
+                }
                 ClickRow("最近の変更", "GitHub（AI など）から受け取って入れた名刺と連絡先の変更。30日のあいだは元に戻せます", onChanges)
                 Section("AI")
                 ClickRow("AI と使う（Claude・ChatGPT）", "名刺の写真から登録・読み取りの直し・整理を AI に頼む手引き") { onGuide(true) }

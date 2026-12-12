@@ -28,5 +28,22 @@ class SyncSettings(context: Context) {
         get() = p.getBoolean("sync_contacts", true)
         set(v) = p.edit { putBoolean("sync_contacts", v) }
 
+    /**
+     * そのアカウント（GitHub のフォルダ名）の連絡先を同期するか。本人が切り替えていなければ、
+     * Google アカウントと端末はオン、Google Meet などのアプリのアカウントはオフ
+     */
+    fun accountOn(folder: String, isApp: Boolean): Boolean = when (folder) {
+        in p.getStringSet("accounts_off", emptySet())!! -> false
+        in p.getStringSet("accounts_on", emptySet())!! -> true
+        else -> !isApp
+    }
+
+    fun setAccountOn(folder: String, on: Boolean) {
+        val off = p.getStringSet("accounts_off", emptySet())!!.toMutableSet()
+        val yes = p.getStringSet("accounts_on", emptySet())!!.toMutableSet()
+        if (on) { off -= folder; yes += folder } else { off += folder; yes -= folder }
+        p.edit { putStringSet("accounts_off", off); putStringSet("accounts_on", yes) }
+    }
+
     val configured: Boolean get() = repo.contains('/') && token.isNotEmpty()
 }

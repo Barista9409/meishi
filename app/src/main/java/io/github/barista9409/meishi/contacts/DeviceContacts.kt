@@ -39,6 +39,14 @@ class DeviceContacts(private val context: Context) {
 
     /** 連絡先のアカウント。type が null なら端末だけの連絡先 */
     data class Acc(val type: String?, val name: String?) {
+        /** 通話・メッセージのアプリ（Google Meet・WhatsApp・LINE など）が自動で作る連絡先のアカウント */
+        val isApp: Boolean get() = type != null && ContactsReader.appName(type)?.let { it != "Exchange" } == true
+        /** 画面に出す名前 */
+        val label: String get() = when {
+            folder == DEVICE -> DEVICE
+            type == ContactsSync.GOOGLE -> name.orEmpty()
+            else -> ContactsReader.appName(type!!) ?: folder
+        }
         /** GitHub のフォルダ名 */
         val folder: String get() = when {
             isLocal(type, name) -> DEVICE
@@ -135,21 +143,8 @@ class DeviceContacts(private val context: Context) {
     /** 読むだけのアカウントの種類（連絡先を GitHub に出さず、書き込みもしない） */
     private fun readOnlyTypes(): Set<String> = ContentResolver.getSyncAdapterTypes()
         .filter { it.authority == ContactsContract.AUTHORITY && !it.supportsUploading() }.map { it.accountType }
-        .filter { !isLocal(it, null) }.toSet() + appTypes()
+        .filter { !isLocal(it, null) }.toSet()
 
-    /**
-     * メッセージ・通話アプリ（Google Meet・WhatsApp・LINE など）が自動で作る連絡先の種類。
-     * 本人が管理する連絡先ではないので、GitHub にもバックアップにも入れない（Exchange は仕事の連絡先なので入れる）
-     */
-    private fun appTypes(): Set<String> {
-        val out = mutableSetOf<String>()
-        runCatching {
-            cr.query(RawContacts.CONTENT_URI, arrayOf(RawContacts.ACCOUNT_TYPE), "${RawContacts.ACCOUNT_TYPE} IS NOT NULL", null, null)?.use { c ->
-                while (c.moveToNext()) c.getString(0)?.let { t -> if (ContactsReader.appName(t)?.let { it != "Exchange" } == true) out += t }
-            }
-        }
-        return out
-    }
 
     /** 本人が作ったグループ（ID → 名前）。「マイコンタクト」などの決まったグループは除く */
     private fun userGroups(): Map<Long, String> {
