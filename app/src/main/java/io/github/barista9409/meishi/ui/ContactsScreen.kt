@@ -119,7 +119,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 /** iPhone の連絡先に近い色（明るいとき・暗いとき） */
-private class Ios(dark: Boolean) {
+internal class Ios(dark: Boolean) {
     val bg = if (dark) Color.Black else Color.White
     val grouped = if (dark) Color.Black else Color(0xFFF2F2F7)
     val card = if (dark) Color(0xFF1C1C1E) else Color.White
@@ -133,7 +133,7 @@ private class Ios(dark: Boolean) {
 }
 
 @Composable
-private fun ios(): Ios {
+internal fun ios(): Ios {
     val dark = MaterialTheme.colorScheme.background.luminance() < 0.5f
     return remember(dark) { Ios(dark) }
 }
@@ -556,11 +556,11 @@ private val LABEL_COLORS = listOf(
     Color(0xFFFF3B30), Color(0xFFFF9500), Color(0xFFFFCC00), Color(0xFF34C759), Color(0xFF00C7BE), Color(0xFF30B0C7),
     Color(0xFF32ADE6), Color(0xFF007AFF), Color(0xFF5856D6), Color(0xFFAF52DE), Color(0xFFFF2D55), Color(0xFFA2845E),
 )
-private fun labelColor(name: String): Color = LABEL_COLORS[Math.floorMod(name.hashCode(), LABEL_COLORS.size)]
+internal fun labelColor(name: String): Color = LABEL_COLORS[Math.floorMod(name.hashCode(), LABEL_COLORS.size)]
 
 /** 色付きの小さな札 */
 @Composable
-private fun LabelTag(name: String, big: Boolean = false) {
+internal fun LabelTag(name: String, big: Boolean = false) {
     val col = labelColor(name)
     Text(name, Modifier.padding(start = 6.dp).widthIn(max = if (big) 200.dp else 96.dp).clip(RoundedCornerShape(6.dp)).background(col.copy(alpha = 0.18f))
         .padding(horizontal = 6.dp, vertical = 1.dp), color = col, fontSize = if (big) 15.sp else 12.sp, fontWeight = FontWeight.SemiBold,
@@ -684,7 +684,7 @@ private fun LabelApplySheet(labels: List<String>, people: Map<Long, List<String>
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun Pill(text: String, on: Boolean, c: Ios, dot: Color? = null, onLongClick: (() -> Unit)? = null, onClick: () -> Unit) {
+internal fun Pill(text: String, on: Boolean, c: Ios, dot: Color? = null, onLongClick: (() -> Unit)? = null, onClick: () -> Unit) {
     Row(
         Modifier.clip(RoundedCornerShape(50)).background(if (on) c.blue else c.fill).combinedClickable(onClick = onClick, onLongClick = onLongClick).padding(horizontal = 12.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
