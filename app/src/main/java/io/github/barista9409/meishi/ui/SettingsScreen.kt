@@ -21,6 +21,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.CloudUpload
+import androidx.compose.material.icons.filled.Contacts
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MoveToInbox
@@ -211,12 +212,56 @@ fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit, onImport: () -> Unit, 
     LaunchedEffect(Unit) { if (pending != null) updateStatus = "新しい版 ${pending!!.versionName} があります" }
     val today = SimpleDateFormat("yyyyMMdd", Locale.JAPAN).format(Date())
 
+    // Google の連絡先
+    var contactsAccount by remember { mutableStateOf(settings.contactsAccount) }
+    var contactsResult by remember { mutableStateOf(settings.lastContactsResult) }
+    var contactsCount by remember { mutableStateOf(0) }
+    var contactsAllowed by remember { mutableStateOf(io.github.barista9409.meishi.contacts.ContactsSync.hasPermission(ctx)) }
+    var confirmUnlinkAll by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            contactsCount = withContext(Dispatchers.IO) { io.github.barista9409.meishi.data.CardRepository(ctx).getAll().count { it.inContacts } }
+            contactsResult = settings.lastContactsResult
+            contactsAllowed = io.github.barista9409.meishi.contacts.ContactsSync.hasPermission(ctx)
+            kotlinx.coroutines.delay(2000)
+        }
+    }
+    fun contactsNow() {
+        busy = "連絡先を合わせています…"
+        scope.launch {
+            withContext(Dispatchers.IO) { io.github.barista9409.meishi.contacts.ContactsWorker.run(ctx) }
+            contactsResult = settings.lastContactsResult
+            busy = null
+        }
+    }
+    val contactsPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { res ->
+        contactsAllowed = res.values.all { it }
+        if (contactsAllowed) contactsNow()
+        else dialog = "連絡先の許可がないため入れられません。端末の設定の「アプリ → 名刺管理 → 権限」で「連絡先」を許可してください"
+    }
+    val chooseAccount = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
+        val name = r.data?.getStringExtra(android.accounts.AccountManager.KEY_ACCOUNT_NAME)
+        if (name.isNullOrEmpty() || name == settings.contactsAccount) return@rememberLauncherForActivityResult
+        val old = settings.contactsAccount
+        busy = "アカウントを切り替えています…"
+        scope.launch {
+            // 前のアカウントから、このアプリが入れた連絡先をはずしてから、新しいアカウントに入れる
+            val n = withContext(Dispatchers.IO) { io.github.barista9409.meishi.contacts.ContactsSync(ctx).removeAll(old) }
+            settings.contactsAccount = name; contactsAccount = name
+            busy = null
+            if (old.isNotEmpty() && n > 0) dialog = "$old から $n 人をはずしました。$name に入れ直します"
+            if (io.github.barista9409.meishi.contacts.ContactsSync.hasPermission(ctx)) contactsNow()
+            else contactsPermission.launch(io.github.barista9409.meishi.contacts.ContactsSync.PERMISSIONS)
+        }
+    }
+
     // 設定は種類ごとのページに分ける。null は一覧（トップ）
     var page by rememberSaveable { mutableStateOf<String?>(null) }
     BackHandler(enabled = page != null) { page = null }
     val pageTitle = when (page) {
         "sync" -> "GitHub で同期・AI"
         "backup" -> "バックアップ・書き出し"
+        "contacts" -> "Google の連絡先"
         "import" -> "取り込み・Wantedly People"
         "security" -> "セキュリティ"
         "update" -> "アップデート"
@@ -253,6 +298,11 @@ fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit, onImport: () -> Unit, 
                     if (backupPlace == null && listPlace == null) "毎日の保存先が未設定。Google ドライブに名刺一覧とデータを保存できます"
                     else backupResult.ifEmpty { "Google ドライブなどへ毎日保存" },
                 ) { page = "backup" }
+                NavRow(
+                    Icons.Default.Contacts, "Google の連絡先",
+                    if (contactsAccount.isEmpty()) "名刺ごとにオンにすると、Google の連絡先に入れられます（最初は全部オフ）"
+                    else "$contactsAccount に $contactsCount 人",
+                ) { page = "contacts" }
                 NavRow(Icons.Default.MoveToInbox, "取り込み・Wantedly People", "Wantedly People・CSV・vCard から取り込む、Wantedly のデータを削除する") { page = "import" }
                 NavRow(Icons.Default.Lock, "セキュリティ", "開くときのロック：${onOff(appLock)}　スクリーンショットの禁止：${onOff(noScreenshot)}") { page = "security" }
                 NavRow(Icons.Default.SystemUpdate, "アップデート", "今の版 ${updater.currentVersionName}　毎日の確認：${onOff(autoCheck)}") { page = "update" }
@@ -321,6 +371,26 @@ fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit, onImport: () -> Unit, 
                 }
             }
 
+            "contacts" -> {
+                Note(
+                    "名刺の詳細の「Google の連絡先に入れる」をオンにした人だけ、選んだ Google アカウントの連絡先に入れます（最初は全部オフ）。" +
+                        "入れるのは名前・所属先・部署・役職・電話・メール・住所・URL だけで、メモ・タグ・画像は入れません。" +
+                        "名刺を直すと連絡先も直り、オフにするか名刺を消すと連絡先から消えます。連絡先アプリで直しても名刺には戻らないので、直すときはこのアプリで直してください",
+                )
+                ClickRow(
+                    if (contactsAccount.isEmpty()) "入れる Google アカウントを選ぶ" else "入れる Google アカウント → $contactsAccount",
+                    if (contactsAccount.isEmpty()) "最初に名刺をオンにしたときにも聞きます" else "変えると、前のアカウントから はずして入れ直します",
+                ) { chooseAccount.launch(io.github.barista9409.meishi.contacts.chooseGoogleAccountIntent()) }
+                if (contactsAccount.isNotEmpty()) {
+                    if (!contactsAllowed) {
+                        ClickRow("連絡先の許可をもらう", "許可がないと連絡先に入れられません") { contactsPermission.launch(io.github.barista9409.meishi.contacts.ContactsSync.PERMISSIONS) }
+                    }
+                    ClickRow("連絡先に入れている人：$contactsCount 人", "名刺の一覧の「連絡先」で絞り込めます", ) {}
+                    ClickRow("今すぐ連絡先を合わせる", contactsResult.ifEmpty { "名刺を変えると数秒あとに自動で合わせます" }) { contactsNow() }
+                    if (contactsCount > 0) ClickRow("すべての名刺をオフにする", "このアプリが入れた連絡先を全部はずします（名刺は消えません）") { confirmUnlinkAll = true }
+                }
+            }
+
             "import" -> {
                 Section("Wantedly People")
                 ClickRow("Wantedly People から取り込む", "アプリの中で Wantedly にログインし、全員の情報と名刺の画像を取り込みます（何度でも。足りない人だけ足します）", onWantedly)
@@ -372,6 +442,29 @@ fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit, onImport: () -> Unit, 
             }
             Spacer(Modifier.height(48.dp))
         }
+    }
+
+    if (confirmUnlinkAll) {
+        AlertDialog(
+            onDismissRequest = { confirmUnlinkAll = false },
+            text = { Text("$contactsCount 人を Google の連絡先からはずします。名刺はそのまま残ります。よろしいですか？") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmUnlinkAll = false
+                    busy = "連絡先からはずしています…"
+                    scope.launch {
+                        withContext(Dispatchers.IO) {
+                            val repo = io.github.barista9409.meishi.data.CardRepository(ctx)
+                            repo.getAll().filter { it.inContacts }.forEach { repo.save(it.copy(inContacts = false)) }
+                            io.github.barista9409.meishi.contacts.ContactsWorker.run(ctx)
+                        }
+                        contactsResult = settings.lastContactsResult; contactsCount = 0
+                        busy = null
+                    }
+                }) { Text("はずす") }
+            },
+            dismissButton = { TextButton(onClick = { confirmUnlinkAll = false }) { Text("やめる") } },
+        )
     }
 
     if (syncEdit) {

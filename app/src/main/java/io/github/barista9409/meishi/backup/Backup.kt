@@ -135,6 +135,8 @@ class Backup(private val context: Context, private val repo: CardRepository) {
             put("tags", c.tags); put("metAt", c.metAt); put("frontImage", c.frontImage ?: JSONObject.NULL)
             put("backImage", c.backImage ?: JSONObject.NULL); put("ocrText", c.ocrText); put("needsReview", c.needsReview)
             put("favorite", c.favorite); put("createdAt", c.createdAt); put("updatedAt", c.updatedAt)
+            // オンのときだけ書く（オフの名刺の JSON は前と同じまま）
+            if (c.inContacts) put("inContacts", true)
         }
 
         fun fromJson(o: JSONObject): Card = Card(
@@ -147,7 +149,7 @@ class Backup(private val context: Context, private val repo: CardRepository) {
             metAt = o.optLong("metAt", System.currentTimeMillis()),
             frontImage = o.optString("frontImage").takeIf { !o.isNull("frontImage") && it.isNotEmpty() },
             backImage = o.optString("backImage").takeIf { !o.isNull("backImage") && it.isNotEmpty() },
-            ocrText = o.optString("ocrText"), needsReview = o.optBoolean("needsReview"), favorite = o.optBoolean("favorite"),
+            ocrText = o.optString("ocrText"), needsReview = o.optBoolean("needsReview"), favorite = o.optBoolean("favorite"), inContacts = o.optBoolean("inContacts"),
             createdAt = o.optLong("createdAt", System.currentTimeMillis()), updatedAt = o.optLong("updatedAt", System.currentTimeMillis()),
         )
     }

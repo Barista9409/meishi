@@ -21,6 +21,14 @@ class Settings(context: Context) {
         get() = p.getString("available_update", "").orEmpty()
         set(v) = p.edit { putString("available_update", v) }
 
+    /** 名刺を入れる Google アカウント（メールアドレスの形の名前）。空なら未設定 */
+    var contactsAccount: String
+        get() = p.getString("contacts_account", "").orEmpty()
+        set(v) = p.edit { putString("contacts_account", v) }
+    var lastContactsResult: String
+        get() = p.getString("last_contacts_result", "").orEmpty()
+        set(v) = p.edit { putString("last_contacts_result", v) }
+
     var appLock: Boolean
         get() = p.getBoolean("app_lock", false)
         set(v) = p.edit { putBoolean("app_lock", v) }

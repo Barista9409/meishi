@@ -31,6 +31,7 @@ import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Photo
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Contacts
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material3.Badge
@@ -95,6 +96,7 @@ fun ListScreen(
     val companies by vm.companies.collectAsState()
     val processing by vm.processing.collectAsState()
     val reviewCount by vm.reviewCount.collectAsState()
+    val contactsCount by vm.contactsCount.collectAsState()
     val message by vm.message.collectAsState()
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var sortMenu by remember { mutableStateOf(false) }
@@ -178,6 +180,10 @@ fun ListScreen(
                 }
                 FilterChip(filter.favoritesOnly, onClick = { vm.filter.value = filter.copy(favoritesOnly = !filter.favoritesOnly) },
                     label = { Text("お気に入り") }, leadingIcon = { Icon(Icons.Default.Star, null, Modifier.size(18.dp)) })
+                if (contactsCount > 0 || filter.contactsOnly) {
+                    FilterChip(filter.contactsOnly, onClick = { vm.filter.value = filter.copy(contactsOnly = !filter.contactsOnly) },
+                        label = { Text("連絡先 $contactsCount") }, leadingIcon = { Icon(Icons.Default.Contacts, null, Modifier.size(18.dp)) })
+                }
                 tags.forEach { (t, n) ->
                     FilterChip(filter.tag == t, onClick = { vm.filter.value = filter.copy(tag = if (filter.tag == t) null else t) }, label = { Text("$t $n") })
                 }
@@ -283,6 +289,7 @@ fun CardRow(card: Card, onOpen: (Long) -> Unit) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(card.displayName, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, false))
                 if (card.favorite) Icon(Icons.Default.Star, "お気に入り", Modifier.size(18.dp).padding(start = 2.dp), tint = Color(0xFFF2B01E))
+                if (card.inContacts) Icon(Icons.Default.Contacts, "連絡先に入れている", Modifier.size(16.dp).padding(start = 2.dp), tint = MaterialTheme.colorScheme.primary)
                 if (card.needsReview) { Spacer(Modifier.width(6.dp)); Badge(containerColor = MaterialTheme.colorScheme.tertiary) { Text("要確認") } }
             }
             val sub = affiliation(card)

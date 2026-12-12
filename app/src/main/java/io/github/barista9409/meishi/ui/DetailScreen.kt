@@ -76,6 +76,8 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.material3.Switch
+import androidx.compose.material.icons.filled.Contacts
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -98,6 +100,8 @@ fun DetailScreen(vm: MainViewModel, id: Long, onBack: () -> Unit, onEdit: (Long)
     var tab by remember { mutableIntStateOf(0) }
     var viewer by remember { mutableStateOf<File?>(null) }
     var menu by remember { mutableStateOf(false) }
+    var notice by remember { mutableStateOf<String?>(null) }
+    val contactsGate = io.github.barista9409.meishi.contacts.rememberContactsGate { notice = it }
     var confirmDelete by remember { mutableStateOf(false) }
     val backScanner = rememberCardScanner(pageLimit = 1) { uris -> uris.firstOrNull()?.let { vm.setBackImage(c, it); showBack = true } }
     val frontScanner = rememberCardScanner(pageLimit = 1) { uris -> uris.firstOrNull()?.let { vm.replaceFrontImage(c, it); showBack = false } }
@@ -119,8 +123,6 @@ fun DetailScreen(vm: MainViewModel, id: Long, onBack: () -> Unit, onEdit: (Long)
                         DropdownMenuItem(text = { Text("表面を撮り直す") }, leadingIcon = { Icon(Icons.Default.AddAPhoto, null) },
                             onClick = { menu = false; frontScanner.scan() })
                         if (c.backImage != null) DropdownMenuItem(text = { Text("裏面の画像を消す") }, onClick = { menu = false; vm.removeBackImage(c); showBack = false })
-                        DropdownMenuItem(text = { Text("端末の連絡先に追加") }, leadingIcon = { Icon(Icons.Default.PersonAdd, null) },
-                            onClick = { menu = false; addToContacts(ctx, c) })
                         DropdownMenuItem(text = { Text("削除") }, leadingIcon = { Icon(Icons.Default.Delete, null) },
                             onClick = { menu = false; confirmDelete = true })
                     }
@@ -216,8 +218,25 @@ fun DetailScreen(vm: MainViewModel, id: Long, onBack: () -> Unit, onEdit: (Long)
                 InfoRow(Icons.Default.Person, "部署・役職", listOf(c.department, c.title).filter { it.isNotBlank() }.joinToString("\n"), null)
                 InfoRow(Icons.AutoMirrored.Filled.Notes, "メモ", c.memo.ifBlank { "（なし。右上の鉛筆から書けます）" }, null)
                 InfoRow(Icons.Default.Badge, "その他", c.other, null)
-                TextButton(onClick = { addToContacts(ctx, c) }, modifier = Modifier.padding(horizontal = 8.dp)) {
-                    Icon(Icons.Default.PersonAdd, null); Spacer(Modifier.width(8.dp)); Text("端末の連絡先に追加")
+                // Google の連絡先に入れる（名刺ごと。最初はオフ）
+                val account = remember(c.inContacts) { io.github.barista9409.meishi.Settings(ctx).contactsAccount }
+                Row(
+                    Modifier.fillMaxWidth().clickable {
+                        if (c.inContacts) vm.save(c.copy(inContacts = false)) else contactsGate { vm.save(c.copy(inContacts = true)) }
+                    }.padding(horizontal = 16.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(Icons.Default.Contacts, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Spacer(Modifier.width(16.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text("Google の連絡先に入れる", style = MaterialTheme.typography.bodyLarge)
+                        Text(
+                            if (c.inContacts) "${account.ifEmpty { "Google" }} の連絡先に入れています。名刺を直すと連絡先も直ります。オフにすると連絡先から消します"
+                            else "電話がかかってきたときに名前が出るようになります（名前・所属先・連絡先だけ。メモと画像は入れません）",
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Switch(c.inContacts, { on -> if (!on) vm.save(c.copy(inContacts = false)) else contactsGate { vm.save(c.copy(inContacts = true)) } })
                 }
                 Text(
                     "登録 ${formatDate(c.createdAt)}　更新 ${formatDate(c.updatedAt)}",
@@ -229,6 +248,7 @@ fun DetailScreen(vm: MainViewModel, id: Long, onBack: () -> Unit, onEdit: (Long)
     }
 
     viewer?.let { ImageViewer(it) { viewer = null } }
+    notice?.let { n -> AlertDialog(onDismissRequest = { notice = null }, text = { Text(n) }, confirmButton = { TextButton(onClick = { notice = null }) { Text("OK") } }) }
     if (confirmDelete) {
         AlertDialog(
             onDismissRequest = { confirmDelete = false },
@@ -272,16 +292,3 @@ private fun open(ctx: Context, intent: Intent) {
 }
 
 /** 端末の連絡先アプリの登録画面を開く（このアプリは連絡先の権限を持たない） */
-private fun addToContacts(ctx: Context, c: Card) {
-    val i = Intent(Intent.ACTION_INSERT, ContactsContract.Contacts.CONTENT_URI).apply {
-        putExtra(ContactsContract.Intents.Insert.NAME, c.name)
-        putExtra(ContactsContract.Intents.Insert.PHONETIC_NAME, c.nameKana)
-        putExtra(ContactsContract.Intents.Insert.COMPANY, c.company)
-        putExtra(ContactsContract.Intents.Insert.JOB_TITLE, listOf(c.department, c.title).filter { it.isNotBlank() }.joinToString(" "))
-        if (c.phone.isNotBlank()) { putExtra(ContactsContract.Intents.Insert.PHONE, c.phone); putExtra(ContactsContract.Intents.Insert.PHONE_TYPE, ContactsContract.CommonDataKinds.Phone.TYPE_WORK) }
-        if (c.mobile.isNotBlank()) { putExtra(ContactsContract.Intents.Insert.SECONDARY_PHONE, c.mobile); putExtra(ContactsContract.Intents.Insert.SECONDARY_PHONE_TYPE, ContactsContract.CommonDataKinds.Phone.TYPE_MOBILE) }
-        if (c.email.isNotBlank()) putExtra(ContactsContract.Intents.Insert.EMAIL, c.email)
-        if (c.address.isNotBlank()) putExtra(ContactsContract.Intents.Insert.POSTAL, listOf(c.postalCode, c.address).filter { it.isNotBlank() }.joinToString(" "))
-    }
-    open(ctx, i)
-}

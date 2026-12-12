@@ -7,5 +7,6 @@
   - Wantedly People からの移行（受け取るだけ）、取り込みで選んだときの画像 URL のダウンロード
   - Wantedly People のデータ削除（本人のログインで、取り込み済みの人の削除の指示だけを送る）
   - GitHub の非公開リポジトリとの同期（本人が設定したときだけ。名刺の文字の情報と画像。鍵は端末の中だけで、標準バックアップに入れない）
+  - Google の連絡先への追加（本人が名刺ごとにオンにしたときだけ。最初は全部オフ。名前・所属先・部署・役職・電話・メール・住所・URL だけで、メモ・タグ・画像は入れない。入れる先は本人が選んだ Google アカウント）
 - 変更したら `./gradlew testDebugUnitTest assembleDebug` を通す。読み取りの規則（`CardParser`）を変えたら `CardParserTest` に例を足す
 - リリースは README の「リリース」の手順（Actions の Release を手動実行）

@@ -1,5 +1,6 @@
 package io.github.barista9409.meishi.data
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
@@ -37,6 +38,8 @@ data class Card(
     /** 読み取ったまま、まだ本人が確認していない */
     val needsReview: Boolean = false,
     val favorite: Boolean = false,
+    /** Google の連絡先に入れる（本人が名刺ごとにオンにする。最初は全部オフ） */
+    @ColumnInfo(defaultValue = "0") val inContacts: Boolean = false,
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis(),
     /** 検索用に正規化した文字列（全角半角・ひらがなカタカナ・大文字小文字をそろえる） */

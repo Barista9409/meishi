@@ -37,8 +37,9 @@ data class Filter(
     val company: String? = null,
     val reviewOnly: Boolean = false,
     val favoritesOnly: Boolean = false,
+    val contactsOnly: Boolean = false,
 ) {
-    val active get() = query.isNotBlank() || tag != null || company != null || reviewOnly || favoritesOnly
+    val active get() = query.isNotBlank() || tag != null || company != null || reviewOnly || favoritesOnly || contactsOnly
 }
 
 data class CompanyGroup(val name: String, val sortKey: String, val cards: List<Card>)
@@ -74,6 +75,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     val reviewCount: StateFlow<Int> = all.map { l -> l.count { it.needsReview } }.stateIn(viewModelScope, SharingStarted.Eagerly, 0)
+    val contactsCount: StateFlow<Int> = all.map { l -> l.count { it.inContacts } }.stateIn(viewModelScope, SharingStarted.Eagerly, 0)
 
     fun setSort(s: SortOrder) { sort.value = s; settings.sortOrder = s.key }
 
@@ -85,7 +87,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 (f.tag == null || f.tag in c.tagList) &&
                 (companyKey == null || Normalizer.forSearch(c.company) == companyKey) &&
                 (!f.reviewOnly || c.needsReview) &&
-                (!f.favoritesOnly || c.favorite)
+                (!f.favoritesOnly || c.favorite) &&
+                (!f.contactsOnly || c.inContacts)
         }
         return when (s) {
             // 「追加した順」は Wantedly と同じく名刺交換日（取り込んだ名刺は Wantedly に追加した日）の新しい順
