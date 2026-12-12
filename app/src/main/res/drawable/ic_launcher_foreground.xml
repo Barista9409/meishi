@@ -2,12 +2,17 @@
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp" android:height="108dp"
     android:viewportWidth="108" android:viewportHeight="108">
-    <!-- 名刺のカード -->
-    <path android:fillColor="#FFFFFF"
-        android:pathData="M28,38 h52 a4,4 0 0 1 4,4 v26 a4,4 0 0 1 -4,4 h-52 a4,4 0 0 1 -4,-4 v-26 a4,4 0 0 1 4,-4 z" />
-    <!-- 名前の線 -->
-    <path android:fillColor="#1F5C8B" android:pathData="M34,48 h24 v5 h-24 z" />
-    <!-- 小さな文字の線 -->
-    <path android:fillColor="#7FA6C4" android:pathData="M34,58 h36 v3 h-36 z" />
-    <path android:fillColor="#7FA6C4" android:pathData="M34,64 h28 v3 h-28 z" />
+    <!-- 後ろの名刺（少し傾けて重ねる） -->
+    <group android:rotation="-8" android:pivotX="54" android:pivotY="50">
+        <path android:fillColor="#9CC3E2" android:pathData="M34,35 h40 a4,4 0 0 1 4,4 v20 a4,4 0 0 1 -4,4 h-40 a4,4 0 0 1 -4,-4 v-20 a4,4 0 0 1 4,-4 z" />
+    </group>
+    <!-- 手前の名刺 -->
+    <group android:rotation="3" android:pivotX="54" android:pivotY="59">
+        <path android:fillColor="#FFFFFF" android:pathData="M29,43 h50 a4,4 0 0 1 4,4 v24 a4,4 0 0 1 -4,4 h-50 a4,4 0 0 1 -4,-4 v-24 a4,4 0 0 1 4,-4 z" />
+        <!-- 顔の丸・名前・肩書き・連絡先の線 -->
+        <path android:fillColor="#2E7BB8" android:pathData="M30.5,56 a5.5,5.5 0 1 0 11.0,0 a5.5,5.5 0 1 0 -11.0,0 z" />
+        <path android:fillColor="#173F63" android:pathData="M48,51.5 h20.4 a2,2 0 0 1 2,2 v1 a2,2 0 0 1 -2,2 h-20.4 a2,2 0 0 1 -2,-2 v-1 a2,2 0 0 1 2,-2 z" />
+        <path android:fillColor="#9CC3E2" android:pathData="M47.5,60 h15.600000000000001 a1.5,1.5 0 0 1 1.5,1.5 v0.0 a1.5,1.5 0 0 1 -1.5,1.5 h-15.600000000000001 a1.5,1.5 0 0 1 -1.5,-1.5 v-0.0 a1.5,1.5 0 0 1 1.5,-1.5 z" />
+        <path android:fillColor="#C9DCEB" android:pathData="M32.5,67 h41.0 a1.5,1.5 0 0 1 1.5,1.5 v0.0 a1.5,1.5 0 0 1 -1.5,1.5 h-41.0 a1.5,1.5 0 0 1 -1.5,-1.5 v-0.0 a1.5,1.5 0 0 1 1.5,-1.5 z" />
+    </group>
 </vector>

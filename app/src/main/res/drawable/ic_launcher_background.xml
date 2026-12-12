@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- 左上の明るい青から右下の濃い青へ -->
 <shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
-    <solid android:color="#1F5C8B" />
+    <gradient android:angle="315" android:startColor="#2E7BB8" android:endColor="#173F63" />
 </shape>

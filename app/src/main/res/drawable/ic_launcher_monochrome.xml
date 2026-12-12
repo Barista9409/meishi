@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <!-- テーマアイコン（1色）用：中の線は抜き、後ろの名刺は薄く（抜いた所から透けないよう、見える上の部分だけ） -->
+    <group android:rotation="-8" android:pivotX="54" android:pivotY="50">
+        <path android:fillColor="#FFFFFF" android:fillAlpha="0.5" android:pathData="M34,35 h40 a4,4 0 0 1 4,4 v4 a4,4 0 0 1 -4,4 h-40 a4,4 0 0 1 -4,-4 v-4 a4,4 0 0 1 4,-4 z" />
+    </group>
+    <group android:rotation="3" android:pivotX="54" android:pivotY="59">
+        <path android:fillColor="#FFFFFF" android:fillType="evenOdd" android:pathData="M29,43 h50 a4,4 0 0 1 4,4 v24 a4,4 0 0 1 -4,4 h-50 a4,4 0 0 1 -4,-4 v-24 a4,4 0 0 1 4,-4 z M30.5,56 a5.5,5.5 0 1 0 11.0,0 a5.5,5.5 0 1 0 -11.0,0 z M48,51.5 h20.4 a2,2 0 0 1 2,2 v1 a2,2 0 0 1 -2,2 h-20.4 a2,2 0 0 1 -2,-2 v-1 a2,2 0 0 1 2,-2 z M47.5,60 h15.600000000000001 a1.5,1.5 0 0 1 1.5,1.5 v0.0 a1.5,1.5 0 0 1 -1.5,1.5 h-15.600000000000001 a1.5,1.5 0 0 1 -1.5,-1.5 v-0.0 a1.5,1.5 0 0 1 1.5,-1.5 z M32.5,67 h41.0 a1.5,1.5 0 0 1 1.5,1.5 v0.0 a1.5,1.5 0 0 1 -1.5,1.5 h-41.0 a1.5,1.5 0 0 1 -1.5,-1.5 v-0.0 a1.5,1.5 0 0 1 1.5,-1.5 z" />
+    </group>
+</vector>
