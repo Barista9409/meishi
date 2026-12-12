@@ -123,9 +123,13 @@ fun PrintScreen(vm: MainViewModel) {
     }
 
     Column(Modifier.fillMaxSize().background(c.bg).statusBarsPadding()) {
-        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("宛名印刷", Modifier.weight(1f), fontSize = 34.sp, fontWeight = FontWeight.Bold, color = c.label)
-            IconButton(onClick = { senderOpen = true }) { Icon(Icons.Default.Settings, "差出人と印刷の設定", tint = c.blue) }
+        // 見出しは連絡先・名刺のタブと同じ位置（上に 8dp あけて左 16dp）。歯車は右に重ねる
+        Spacer(Modifier.height(8.dp))
+        Box(Modifier.fillMaxWidth()) {
+            Text("宛名印刷", Modifier.padding(horizontal = 16.dp), fontSize = 34.sp, fontWeight = FontWeight.Bold, color = c.label)
+            IconButton(onClick = { senderOpen = true }, modifier = Modifier.align(Alignment.CenterEnd).padding(end = 4.dp)) {
+                Icon(Icons.Default.Settings, "差出人と印刷の設定", tint = c.blue)
+            }
         }
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             Pill("連絡先", source == 0, c) { if (source != 0) { source = 0; label = null } }
