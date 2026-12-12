@@ -209,7 +209,7 @@ fun ListScreen(
                     Text("すべて選択", Modifier.clip(RoundedCornerShape(8.dp)).clickable { selected = cards.map { it.id }.toSet() }.padding(horizontal = 12.dp, vertical = 6.dp), color = c.blue, fontSize = 17.sp)
                 }
             } else Spacer(Modifier.height(8.dp))
-            Text("名刺一覧", Modifier.padding(horizontal = 16.dp), fontSize = 34.sp, fontWeight = FontWeight.Bold, color = c.label)
+            Text("名刺", Modifier.padding(horizontal = 16.dp), fontSize = 34.sp, fontWeight = FontWeight.Bold, color = c.label)
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp).height(36.dp).clip(RoundedCornerShape(10.dp)).background(c.fill).padding(horizontal = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
