@@ -213,7 +213,7 @@ fun DetailScreen(vm: MainViewModel, id: Long, onBack: () -> Unit, onEdit: (Long)
             } else {
                 if (c.tagList.isNotEmpty()) {
                     FlowRow(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        c.tagList.forEach { t -> AssistChip(onClick = { onTag(t) }, label = { Text(t) }) }
+                        LabelStyle.sort(c.tagList).forEach { t -> AssistChip(onClick = { onTag(t) }, label = { Text(t) }) }
                     }
                 }
                 Spacer(Modifier.height(8.dp))

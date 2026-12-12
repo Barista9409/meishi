@@ -275,7 +275,7 @@ fun ListScreen(
             if (tagSheet) LabelPickSheet(allTags, filter.tag, c, total = all.size, onDismiss = { tagSheet = false },
                 onEdit = { tagSheet = false; tagRename = it }, onNew = { tagSheet = false; tagNew = true }, noun = "ラベル") { t -> tagSheet = false; vm.filter.value = filter.copy(tag = t); tab = 0 }
             tagRename?.let { old ->
-                LabelRenameDialog(old, allTags[old] ?: 0, onDismiss = { tagRename = null }, onDone = { new -> tagRename = null; vm.renameTag(old, new) }, noun = "ラベル", thing = "名刺")
+                LabelRenameDialog(old, allTags[old] ?: 0, onDismiss = { tagRename = null }, onDone = { new -> tagRename = null; vm.renameTag(old, new); LabelStyle.rename(old, new) }, noun = "ラベル", thing = "名刺")
             }
             if (tagNew) NewLabelDialog(onDismiss = { tagNew = false }, onOk = { name -> tagNew = false; startMembers(name) }, noun = "ラベル", who = "名刺")
             if (tagApply) LabelApplySheet(allTags.keys.toList(), all.filter { it.id in selected }.associate { it.id to it.tagList }, c,

@@ -43,6 +43,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Badge
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Cake
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Clear
@@ -81,6 +83,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -382,7 +385,7 @@ fun ContactsScreen(onOpen: (Long) -> Unit, onOpenCard: (String) -> Unit, onSetti
                 if (!canWrite) { permission.launch(io.github.barista9409.meishi.contacts.ContactsSync.PERMISSIONS); return@LabelRenameDialog }
                 scope.launch {
                     val ok = withContext(Dispatchers.IO) {
-                        runCatching { io.github.barista9409.meishi.contacts.Labels(ctx).let { l -> if (new == null) l.delete(old) else l.rename(old, new) } }.isSuccess
+                        runCatching { io.github.barista9409.meishi.contacts.Labels(ctx).let { l -> if (new == null) l.delete(old) else l.rename(old, new) } }.isSuccess.also { if (it) LabelStyle.rename(old, new) }
                     }
                     if (labelFilter == old) labelFilter = new
                     reload()
@@ -587,11 +590,11 @@ internal fun LabelRenameDialog(old: String, count: Int, onDismiss: () -> Unit, n
 
 
 /** ラベルの色（名前から決まるので、いつも同じ色） */
-private val LABEL_COLORS = listOf(
+internal val LABEL_COLORS = listOf(
     Color(0xFFFF3B30), Color(0xFFFF9500), Color(0xFFFFCC00), Color(0xFF34C759), Color(0xFF00C7BE), Color(0xFF30B0C7),
     Color(0xFF32ADE6), Color(0xFF007AFF), Color(0xFF5856D6), Color(0xFFAF52DE), Color(0xFFFF2D55), Color(0xFFA2845E),
 )
-internal fun labelColor(name: String): Color = LABEL_COLORS[Math.floorMod(name.hashCode(), LABEL_COLORS.size)]
+internal fun labelColor(name: String): Color = LabelStyle.colors[name]?.let { Color(it.toInt()) } ?: LABEL_COLORS[Math.floorMod(name.hashCode(), LABEL_COLORS.size)]
 
 /** 色付きの小さな札 */
 /** 一覧の行のラベルの列。入りきらなければ折り返す */
@@ -599,7 +602,7 @@ internal fun labelColor(name: String): Color = LABEL_COLORS[Math.floorMod(name.h
 @Composable
 internal fun LabelCell(labels: List<String>, modifier: Modifier) {
     androidx.compose.foundation.layout.FlowRow(modifier.padding(start = 2.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        labels.forEach { LabelTag(it) }
+        LabelStyle.sort(labels).forEach { LabelTag(it) }
     }
 }
 
@@ -615,34 +618,75 @@ internal fun LabelTag(name: String, big: Boolean = false) {
 }
 
 /** 絞り込むラベルを選ぶ（下から出る縦の一覧）。鉛筆で名前を変える・消す、いちばん下で新しく作る */
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 internal fun LabelPickSheet(labels: Map<String, Int>, selected: String?, c: Ios, onDismiss: () -> Unit, onEdit: (String) -> Unit, onNew: () -> Unit, noun: String = "ラベル", total: Int? = null, onPick: (String?) -> Unit) {
+    var arranging by remember { mutableStateOf(false) }
+    var coloring by remember { mutableStateOf<String?>(null) }
     ModalBottomSheet(onDismissRequest = onDismiss, containerColor = c.grouped) {
-        Text(noun, Modifier.fillMaxWidth().padding(bottom = 8.dp), color = c.label, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
+        Box(Modifier.fillMaxWidth().padding(horizontal = 8.dp).padding(bottom = 8.dp)) {
+            Text(noun, Modifier.align(Alignment.Center), color = c.label, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+            // 並べ替え・色を変える（押すと切り替え）
+            if (labels.isNotEmpty()) Text(if (arranging) "完了" else "並べ替え・色", Modifier.align(Alignment.CenterEnd).clip(RoundedCornerShape(8.dp))
+                .clickable { arranging = !arranging }.padding(horizontal = 8.dp, vertical = 4.dp), color = c.blue, fontSize = 15.sp,
+                fontWeight = if (arranging) FontWeight.SemiBold else FontWeight.Normal)
+        }
         Column(Modifier.padding(horizontal = 16.dp).padding(bottom = 32.dp).fillMaxWidth().verticalScroll(rememberScrollState())) {
             Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(c.card)) {
-                val rows = listOf<String?>(null) + labels.keys
+                val sorted = LabelStyle.sort(labels.keys)
+                val rows = (if (arranging) emptyList() else listOf<String?>(null)) + sorted
                 rows.forEachIndexed { i, key ->
-                    Row(Modifier.fillMaxWidth().clickable { onPick(key) }.padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 4.dp).heightIn(min = 44.dp),
+                    Row(Modifier.fillMaxWidth().clickable(enabled = !arranging) { onPick(key) }.padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 4.dp).heightIn(min = 44.dp),
                         verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.size(12.dp).clip(CircleShape).background(key?.let { labelColor(it) } ?: c.sub))
+                        val dot = key?.let { labelColor(it) } ?: c.sub
+                        if (arranging && key != null) Box(Modifier.size(28.dp).clip(CircleShape).background(dot).clickable { coloring = key }, contentAlignment = Alignment.Center) {
+                            Icon(Icons.Default.Edit, "「$key」の色を変える", Modifier.size(14.dp), tint = Color.White)
+                        } else Box(Modifier.size(12.dp).clip(CircleShape).background(dot))
                         Spacer(Modifier.width(12.dp))
                         Text(key ?: "すべて", Modifier.weight(1f), color = c.label, fontSize = 17.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        (if (key != null) labels[key] else total)?.let { Text("$it", color = c.sub, fontSize = 15.sp) }
-                        Box(Modifier.width(28.dp), contentAlignment = Alignment.CenterEnd) {
-                            if (selected == key) Icon(Icons.Default.Check, "選んでいる", Modifier.size(20.dp), tint = c.blue)
+                        if (arranging && key != null) {
+                            val at = sorted.indexOf(key)
+                            Icon(Icons.Default.KeyboardArrowUp, "上へ", Modifier.size(40.dp).clip(CircleShape).clickable(enabled = at > 0) { LabelStyle.move(sorted, key, -1) }.padding(8.dp),
+                                tint = if (at > 0) c.blue else c.line)
+                            Icon(Icons.Default.KeyboardArrowDown, "下へ", Modifier.size(40.dp).clip(CircleShape).clickable(enabled = at < sorted.lastIndex) { LabelStyle.move(sorted, key, 1) }.padding(8.dp),
+                                tint = if (at < sorted.lastIndex) c.blue else c.line)
+                        } else {
+                            (if (key != null) labels[key] else total)?.let { Text("$it", color = c.sub, fontSize = 15.sp) }
+                            Box(Modifier.width(28.dp), contentAlignment = Alignment.CenterEnd) {
+                                if (selected == key) Icon(Icons.Default.Check, "選んでいる", Modifier.size(20.dp), tint = c.blue)
+                            }
+                            if (key != null) Icon(Icons.Default.Edit, "「$key」の名前を変える・消す", Modifier.size(40.dp).clip(CircleShape).clickable { onEdit(key) }.padding(10.dp), tint = c.blue)
+                            else Spacer(Modifier.width(40.dp))
                         }
-                        if (key != null) Icon(Icons.Default.Edit, "「$key」の名前を変える・消す", Modifier.size(40.dp).clip(CircleShape).clickable { onEdit(key) }.padding(10.dp), tint = c.blue)
-                        else Spacer(Modifier.width(40.dp))
                     }
                     if (i < rows.lastIndex) Box(Modifier.fillMaxWidth().padding(start = 40.dp).height(0.5.dp).background(c.line))
                 }
             }
-            Spacer(Modifier.height(16.dp))
-            Text("＋ 新しい$noun", Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(c.card).clickable(onClick = onNew).padding(16.dp),
-                color = c.blue, fontSize = 17.sp)
+            if (arranging) Text("矢印で順番を、丸を押すと色を変えられます。一覧の行でも、この順に左から並びます", Modifier.padding(top = 8.dp, start = 4.dp), color = c.sub, fontSize = 13.sp)
+            else {
+                Spacer(Modifier.height(16.dp))
+                Text("＋ 新しい$noun", Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(c.card).clickable(onClick = onNew).padding(16.dp),
+                    color = c.blue, fontSize = 17.sp)
+            }
         }
+    }
+    coloring?.let { name ->
+        AlertDialog(
+            onDismissRequest = { coloring = null },
+            title = { Text("「$name」の色") },
+            text = {
+                androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    LABEL_COLORS.forEach { col ->
+                        Box(Modifier.size(40.dp).clip(CircleShape).background(col).clickable { LabelStyle.setColor(name, col.toArgb().toLong()); coloring = null },
+                            contentAlignment = Alignment.Center) {
+                            if (labelColor(name) == col) Icon(Icons.Default.Check, "選んでいる", Modifier.size(20.dp), tint = Color.White)
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { LabelStyle.setColor(name, null); coloring = null }) { Text("元の色に戻す") } },
+            dismissButton = { TextButton(onClick = { coloring = null }) { Text("やめる") } },
+        )
     }
 }
 
@@ -695,7 +739,7 @@ internal fun LabelApplySheet(labels: List<String>, people: Map<Long, List<String
         }
         Column(Modifier.padding(16.dp).padding(bottom = 24.dp).fillMaxWidth().verticalScroll(rememberScrollState())) {
             if (state.isNotEmpty()) Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(c.card)) {
-                val keys = state.keys.toList()
+                val keys = LabelStyle.sort(state.keys)
                 keys.forEachIndexed { i, l ->
                     val v = state[l]
                     Row(Modifier.fillMaxWidth().clickable { state = state + (l to (v != true)) }.padding(horizontal = 16.dp, vertical = 12.dp),
@@ -892,7 +936,7 @@ fun ContactDetailScreen(id: Long, onBack: () -> Unit, onOpenCard: (String) -> Un
                         Text("ラベル", color = c.label, fontSize = 13.sp)
                         if (p.labels.isEmpty()) Text("なし", color = c.sub, fontSize = 17.sp)
                         else androidx.compose.foundation.layout.FlowRow(Modifier.padding(top = 4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            p.labels.forEach { Box(Modifier.offset(x = (-6).dp)) { LabelTag(it, big = true) } }
+                            LabelStyle.sort(p.labels).forEach { Box(Modifier.offset(x = (-6).dp)) { LabelTag(it, big = true) } }
                         }
                     }
                     Text("編集", color = c.blue, fontSize = 17.sp)

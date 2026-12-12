@@ -69,6 +69,7 @@ class MainActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        io.github.barista9409.meishi.ui.LabelStyle.load(this)
         applySecurity()
         locked = vm.settings.appLock && savedInstanceState == null
         openUpdate = intent.getBooleanExtra(EXTRA_OPEN_UPDATE, false)
