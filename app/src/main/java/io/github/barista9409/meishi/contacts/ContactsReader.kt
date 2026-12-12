@@ -29,7 +29,13 @@ class ContactsReader(private val context: Context) {
         val label: String get() = when {
             isDevice -> "端末"
             type == ContactsSync.GOOGLE -> name!!
-            else -> "$name（${type!!.substringAfterLast('.')}）"
+            else -> appName(type!!) ?: "$name（${type.substringAfterLast('.')}）"
+        }
+        /** 種類（一覧の下に小さく出す） */
+        val kind: String get() = when {
+            isDevice -> "この端末だけ"
+            type == ContactsSync.GOOGLE -> "Google アカウント"
+            else -> appName(type!!)?.let { "アプリ" } ?: type
         }
     }
 
@@ -150,6 +156,20 @@ class ContactsReader(private val context: Context) {
     )?.use { if (it.moveToFirst()) it.getLong(0) else null }
 
     companion object {
+        /** よく見るアプリのアカウントの名前 */
+        fun appName(type: String): String? = when {
+            "tachyon" in type -> "Google Meet"
+            "whatsapp" in type -> "WhatsApp"
+            "naver.line" in type -> "LINE"
+            "telegram" in type -> "Telegram"
+            "signal" in type -> "Signal"
+            "skype" in type -> "Skype"
+            "facebook" in type -> "Facebook"
+            "viber" in type -> "Viber"
+            "exchange" in type || "eas" == type.substringAfterLast('.') -> "Exchange"
+            else -> null
+        }
+
         private val MARK = Regex("""\[meishi:([^\]\s]+)]""")
 
         fun canRead(context: Context) = androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.READ_CONTACTS) ==

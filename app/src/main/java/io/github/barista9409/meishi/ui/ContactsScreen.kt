@@ -91,6 +91,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.automirrored.filled.ArrowBackIos
 import androidx.compose.material.icons.filled.Cancel
+import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.SolidColor
@@ -210,15 +213,24 @@ fun ContactsScreen(onOpen: (Long) -> Unit, onOpenCard: (String) -> Unit, onSetti
             }
             if (query.isNotEmpty()) Icon(Icons.Default.Cancel, "消す", Modifier.size(18.dp).clickable { query = "" }, tint = c.sub)
         }
-        // アカウントの切り替え（選んだものだけ青）
-        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 2.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Pill("すべて ${people.size}", accountKey == null, c) { accountKey = null }
-            accounts.forEach { a ->
-                val n = people.count { p -> p.accounts.any { it.key == a.key } }
-                Pill("${a.label} $n", accountKey == a.key, c, dot = colorOf(a, accounts)) { accountKey = if (accountKey == a.key) null else a.key }
+        // アカウントの切り替え：1つのボタンで、押すと下から一覧が出る（名前が長くても選びやすいように）
+        var chooser by remember { mutableStateOf(false) }
+        val current = accounts.firstOrNull { it.key == accountKey }
+        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                Modifier.weight(1f, fill = false).clip(RoundedCornerShape(50)).background(if (current != null) c.blue else c.fill)
+                    .clickable { chooser = true }.padding(start = 12.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                val fg = if (current != null) Color.White else c.label
+                current?.let { Box(Modifier.size(8.dp).clip(CircleShape).background(Color.White)); Spacer(Modifier.width(6.dp)) }
+                Text(current?.label ?: "すべての連絡先", color = fg, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                Text(" ${shown.size}", color = fg, fontSize = 15.sp, maxLines = 1)
+                Icon(Icons.Default.ArrowDropDown, "アカウントを選ぶ", Modifier.size(20.dp), tint = fg)
             }
             Pill("★ お気に入り", starredOnly, c) { starredOnly = !starredOnly }
         }
+        if (chooser) AccountSheet(people, accounts, accountKey, c, onDismiss = { chooser = false }) { accountKey = it; chooser = false }
         if (shown.isEmpty()) {
             Text(if (people.isEmpty()) "連絡先がありません" else "見つかりませんでした", Modifier.fillMaxWidth().padding(32.dp), color = c.sub, fontSize = 17.sp, textAlign = TextAlign.Center)
             return@Column
@@ -237,7 +249,7 @@ fun ContactsScreen(onOpen: (Long) -> Unit, onOpenCard: (String) -> Unit, onSetti
                             fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = c.sub)
                     }
                     itemsIndexed(list, key = { _, p -> p.id }) { i, p ->
-                        PersonRow(p, accounts, c, last = i == list.lastIndex, { onOpen(p.id) }, p.cardUid?.let { u -> { onOpenCard(u) } })
+                        PersonRow(p, accounts, c, last = i == list.lastIndex, indexShown = groups.size > 3, { onOpen(p.id) }, p.cardUid?.let { u -> { onOpenCard(u) } })
                     }
                 }
                 item(key = "count") {
@@ -246,13 +258,48 @@ fun ContactsScreen(onOpen: (Long) -> Unit, onOpenCard: (String) -> Unit, onSetti
             }
             // 右の索引（押すとその見出しへ）
             if (groups.size > 3) Column(
-                Modifier.align(Alignment.CenterEnd).padding(end = 2.dp, bottom = 96.dp),
+                Modifier.align(Alignment.CenterEnd).width(INDEX_WIDTH).padding(bottom = 96.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 headerIndex.forEach { (h, at) ->
-                    Text(h, Modifier.clickable { scope.launch { listState.scrollToItem(at) } }.padding(horizontal = 6.dp, vertical = 1.dp),
-                        color = c.blue, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                    // 「漢字など」は索引では短く「他」
+                    Text(if (h.length > 1 && h != "#") "他" else h,
+                        Modifier.fillMaxWidth().clickable { scope.launch { listState.scrollToItem(at) } }.padding(vertical = 2.dp),
+                        color = c.blue, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
                 }
+            }
+        }
+    }
+}
+
+private val INDEX_WIDTH = 24.dp
+
+/** 表示するアカウントを選ぶ（下から出る一覧。名前は省略せずに全部出す） */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun AccountSheet(people: List<Person>, accounts: List<Account>, selected: String?, c: Ios, onDismiss: () -> Unit, onPick: (String?) -> Unit) {
+    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = c.grouped) {
+        Text("表示するアカウント", Modifier.fillMaxWidth().padding(bottom = 8.dp), color = c.label, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
+        Column(Modifier.padding(horizontal = 16.dp).padding(bottom = 32.dp).fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(c.card)
+            .verticalScroll(rememberScrollState())) {
+            @Composable
+            fun option(key: String?, title: String, kind: String?, n: Int, dot: Color?, last: Boolean) {
+                Row(Modifier.fillMaxWidth().clickable { onPick(key) }.padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (dot != null) { Box(Modifier.size(10.dp).clip(CircleShape).background(dot)); Spacer(Modifier.width(12.dp)) }
+                    Column(Modifier.weight(1f)) {
+                        Text(title, color = c.label, fontSize = 17.sp)
+                        kind?.let { Text(it, color = c.sub, fontSize = 13.sp) }
+                    }
+                    Text("$n", color = c.sub, fontSize = 15.sp)
+                    Box(Modifier.width(32.dp), contentAlignment = Alignment.CenterEnd) {
+                        if (selected == key) Icon(Icons.Default.Check, "選んでいる", Modifier.size(20.dp), tint = c.blue)
+                    }
+                }
+                if (!last) Box(Modifier.fillMaxWidth().padding(start = if (dot != null) 38.dp else 16.dp).height(0.5.dp).background(c.line))
+            }
+            option(null, "すべての連絡先", null, people.size, null, accounts.isEmpty())
+            accounts.forEachIndexed { i, a ->
+                option(a.key, a.label, a.kind, people.count { p -> p.accounts.any { it.key == a.key } }, colorOf(a, accounts), i == accounts.lastIndex)
             }
         }
     }
@@ -283,9 +330,10 @@ private fun Avatar(p: Person, c: Ios, size: Int) {
 
 /** 一覧の1行：名前（姓を太く）だけ。右にアカウントの点と、名刺があれば「名刺」 */
 @Composable
-private fun PersonRow(p: Person, accounts: List<Account>, c: Ios, last: Boolean, onClick: () -> Unit, onCard: (() -> Unit)?) {
+private fun PersonRow(p: Person, accounts: List<Account>, c: Ios, last: Boolean, indexShown: Boolean, onClick: () -> Unit, onCard: (() -> Unit)?) {
     Column(Modifier.fillMaxWidth().clickable(onClick = onClick)) {
-        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 28.dp).height(44.dp), verticalAlignment = Alignment.CenterVertically) {
+        // 右の索引と重ならないよう、索引の幅だけ空ける
+        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = if (indexShown) INDEX_WIDTH + 4.dp else 16.dp).height(44.dp), verticalAlignment = Alignment.CenterVertically) {
             val name = p.name.ifEmpty { p.company.ifEmpty { p.phone.ifEmpty { "（名前なし）" } } }
             val parts = name.split(Regex("[ 　]"), limit = 2)
             Text(
