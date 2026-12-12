@@ -286,6 +286,30 @@ class ContactsRepoSync(private val context: Context) {
         saveState(state)
     }
 
+    /**
+     * 連絡先の画面で選んだ人を消す（Contact の ID。アカウントをまたいでまとめて消す）。
+     * 消す前の中身を「最近の変更」に残すので、30日は戻せる。消した数を返す
+     */
+    fun deleteContacts(contactIds: Collection<Long>): Int {
+        if (contactIds.isEmpty()) return 0
+        val cr = context.contentResolver
+        val raws = mutableListOf<Long>()
+        cr.query(android.provider.ContactsContract.RawContacts.CONTENT_URI, arrayOf(android.provider.ContactsContract.RawContacts._ID),
+            "${android.provider.ContactsContract.RawContacts.CONTACT_ID} IN (${contactIds.joinToString(",")}) AND ${android.provider.ContactsContract.RawContacts.DELETED} = 0",
+            null, null)?.use { c -> while (c.moveToNext()) raws += c.getLong(0) }
+        val byRaw = loadState().entries.associate { it.value.raw to it.key }
+        val logs = runCatching { device.readAll(raws) }.getOrDefault(emptyList()).map { raw ->
+            val d = raw.data.copy(id = byRaw[raw.rawId] ?: raw.sourceId?.let { ContactData.safeName(it) } ?: "r${raw.rawId}")
+            ChangeLog.entry(ChangeLog.Kind.CONTACT, d.id, d.displayName, ChangeLog.DELETED_HERE, d.fileText(label(raw.acc)), raw.acc.folder)
+        }
+        log.add(logs)
+        var n = 0
+        for (id in contactIds) {
+            n += cr.delete(android.content.ContentUris.withAppendedId(android.provider.ContactsContract.Contacts.CONTENT_URI, id), null, null).coerceAtMost(1)
+        }
+        return n
+    }
+
     /** バックアップ用：端末の連絡先を、GitHub と同じ ID でフォルダ（アカウント）ごとに */
     fun snapshot(): List<Pair<DeviceContacts.Acc, ContactData>> {
         val byRaw = loadState().entries.associate { it.value.raw to it.key }

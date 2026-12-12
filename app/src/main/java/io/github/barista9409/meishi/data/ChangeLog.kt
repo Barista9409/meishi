@@ -60,6 +60,8 @@ class ChangeLog(context: Context) {
         const val DELETED = "消した"
         const val ADDED = "足した"
         const val MOVED = "移した"
+        /** 本人がこのアプリの連絡先の画面で消した */
+        const val DELETED_HERE = "この端末で消した"
 
         fun entry(kind: Kind, target: String, title: String, action: String, before: String?, folder: String = "", after: String = "") =
             Entry(java.util.UUID.randomUUID().toString(), System.currentTimeMillis(), kind, target, title, action, before, folder, after)

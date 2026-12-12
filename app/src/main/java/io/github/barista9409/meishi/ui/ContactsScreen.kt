@@ -15,6 +15,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
@@ -170,19 +171,57 @@ fun ContactsScreen(onOpen: (Long) -> Unit, onOpenCard: (String) -> Unit, onSetti
         reload()
         if (canWrite) io.github.barista9409.meishi.sync.SyncWorker.runNow(ctx)
     }
+    var visibleIds by remember { mutableStateOf(setOf<Long>()) }
     val syncWanted = remember { io.github.barista9409.meishi.sync.SyncSettings(ctx).let { it.configured && it.syncContacts } }
     var query by rememberSaveable { mutableStateOf("") }
     var accountKey by rememberSaveable { mutableStateOf<String?>(null) }
     var starredOnly by rememberSaveable { mutableStateOf(false) }
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
+    // 長押しで選ぶ（選んでいる間は、押すと選ぶ・はずす）
+    var selected by remember { mutableStateOf(setOf<Long>()) }
+    val selecting = selected.isNotEmpty()
+    var confirmDelete by remember { mutableStateOf(false) }
+    var deleting by remember { mutableStateOf(false) }
+    var deleteAfterPermission by remember { mutableStateOf(false) }
+    androidx.activity.compose.BackHandler(enabled = selecting) { selected = emptySet() }
+    val deletePermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        canWrite = io.github.barista9409.meishi.contacts.ContactsSync.hasPermission(ctx)
+        if (canWrite && deleteAfterPermission) confirmDelete = true
+        deleteAfterPermission = false
+    }
 
     Column(Modifier.fillMaxSize().background(c.bg).statusBarsPadding()) {
-        // 上：設定と大きな見出し
+        // 上：設定と大きな見出し（選んでいる間は「キャンセル」「N人を選択」「すべて選択」）
         Row(Modifier.fillMaxWidth().height(44.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            Spacer(Modifier.weight(1f))
-            IconButton(onClick = onSettings) { Icon(Icons.Default.Settings, "設定", tint = c.blue) }
+            if (selecting) {
+                Text("キャンセル", Modifier.clip(RoundedCornerShape(8.dp)).clickable { selected = emptySet() }.padding(horizontal = 12.dp, vertical = 6.dp), color = c.blue, fontSize = 17.sp)
+                Text("${selected.size}人を選択", Modifier.weight(1f), color = c.label, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
+                Text("すべて選択", Modifier.clip(RoundedCornerShape(8.dp)).clickable { selected = visibleIds }.padding(horizontal = 12.dp, vertical = 6.dp), color = c.blue, fontSize = 17.sp)
+            } else {
+                Spacer(Modifier.weight(1f))
+                IconButton(onClick = onSettings) { Icon(Icons.Default.Settings, "設定", tint = c.blue) }
+            }
         }
+        if (confirmDelete) AlertDialog(
+            onDismissRequest = { confirmDelete = false },
+            title = { Text("${selected.size}人の連絡先を削除しますか？") },
+            text = { Text("端末と Google アカウントの連絡先から消えます（GitHub で同期していれば、そちらからも消えます）。30日のあいだは、設定の「最近の変更」から戻せます") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmDelete = false; deleting = true
+                    val ids = selected
+                    scope.launch {
+                        val n = withContext(Dispatchers.IO) { runCatching { io.github.barista9409.meishi.contacts.ContactsRepoSync(ctx).deleteContacts(ids) }.getOrDefault(0) }
+                        deleting = false; selected = emptySet(); reload()
+                        Toast.makeText(ctx, "${n}人の連絡先を削除しました（「最近の変更」から戻せます）", Toast.LENGTH_LONG).show()
+                        io.github.barista9409.meishi.sync.SyncWorker.requestSoon(ctx)
+                        io.github.barista9409.meishi.contacts.ContactsWorker.requestSoon(ctx)
+                    }
+                }) { Text("削除", color = Color(0xFFFF3B30)) }
+            },
+            dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("やめる") } },
+        )
         Text("連絡先", Modifier.padding(horizontal = 16.dp), fontSize = 34.sp, fontWeight = FontWeight.Bold, color = c.label)
         if (people == null) {
             Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
@@ -254,6 +293,7 @@ fun ContactsScreen(onOpen: (Long) -> Unit, onOpenCard: (String) -> Unit, onSetti
             Text(if (people.isEmpty()) "連絡先がありません" else "見つかりませんでした", Modifier.fillMaxWidth().padding(32.dp), color = c.sub, fontSize = 17.sp, textAlign = TextAlign.Center)
             return@Column
         }
+        LaunchedEffect(shown) { visibleIds = shown.map { it.id }.toSet(); selected = selected.intersect(visibleIds) }
         val groups = remember(shown) { shown.groupBy { Normalizer.indexLabel(it.sortKey) }.toList() }
         // 見出しの位置（右の索引で飛ぶ先）
         val headerIndex = remember(groups) {
@@ -268,7 +308,13 @@ fun ContactsScreen(onOpen: (Long) -> Unit, onOpenCard: (String) -> Unit, onSetti
                             fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = c.sub)
                     }
                     itemsIndexed(list, key = { _, p -> p.id }) { i, p ->
-                        PersonRow(p, accounts, c, last = i == list.lastIndex, indexShown = groups.size > 3, { onOpen(p.id) }, p.cardUid?.let { u -> { onOpenCard(u) } })
+                        PersonRow(
+                            p, accounts, c, last = i == list.lastIndex, indexShown = groups.size > 3 && !selecting,
+                            selecting = selecting, checked = p.id in selected,
+                            onClick = { if (selecting) selected = if (p.id in selected) selected - p.id else selected + p.id else onOpen(p.id) },
+                            onLongClick = { selected = selected + p.id },
+                            onCard = p.cardUid?.let { u -> { onOpenCard(u) } },
+                        )
                     }
                 }
                 item(key = "count") {
@@ -276,7 +322,7 @@ fun ContactsScreen(onOpen: (Long) -> Unit, onOpenCard: (String) -> Unit, onSetti
                 }
             }
             // 右の索引（押すとその見出しへ）
-            if (groups.size > 3) Column(
+            if (groups.size > 3 && !selecting) Column(
                 Modifier.align(Alignment.CenterEnd).width(INDEX_WIDTH).padding(bottom = 96.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
@@ -286,6 +332,18 @@ fun ContactsScreen(onOpen: (Long) -> Unit, onOpenCard: (String) -> Unit, onSetti
                         Modifier.fillMaxWidth().clickable { scope.launch { listState.scrollToItem(at) } }.padding(vertical = 2.dp),
                         color = c.blue, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
                 }
+            }
+            // 選んでいる間は下に「削除」
+            if (selecting) Row(
+                Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(c.grouped).padding(horizontal = 16.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("${selected.size}人", color = c.sub, fontSize = 15.sp, modifier = Modifier.weight(1f))
+                Text(if (deleting) "削除しています…" else "削除", Modifier.clip(RoundedCornerShape(10.dp)).background(Color(0xFFFF3B30))
+                    .clickable(enabled = !deleting) {
+                        if (canWrite) confirmDelete = true
+                        else { deleteAfterPermission = true; deletePermission.launch(io.github.barista9409.meishi.contacts.ContactsSync.PERMISSIONS) }
+                    }.padding(horizontal = 24.dp, vertical = 10.dp), color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
             }
         }
     }
@@ -349,10 +407,22 @@ private fun Avatar(p: Person, c: Ios, size: Int) {
 
 /** 一覧の1行：名前（姓を太く）だけ。右にアカウントの点と、名刺があれば「名刺」 */
 @Composable
-private fun PersonRow(p: Person, accounts: List<Account>, c: Ios, last: Boolean, indexShown: Boolean, onClick: () -> Unit, onCard: (() -> Unit)?) {
-    Column(Modifier.fillMaxWidth().clickable(onClick = onClick)) {
+private fun PersonRow(
+    p: Person, accounts: List<Account>, c: Ios, last: Boolean, indexShown: Boolean,
+    selecting: Boolean, checked: Boolean, onClick: () -> Unit, onLongClick: () -> Unit, onCard: (() -> Unit)?,
+) {
+    Column(Modifier.fillMaxWidth().background(if (checked) c.fill else Color.Transparent).combinedClickable(onClick = onClick, onLongClick = onLongClick)) {
         // 右の索引と重ならないよう、索引の幅だけ空ける
         Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = if (indexShown) INDEX_WIDTH + 4.dp else 16.dp).height(44.dp), verticalAlignment = Alignment.CenterVertically) {
+            // 選んでいる間は左に丸（選んだら青いチェック）
+            if (selecting) {
+                Box(
+                    Modifier.size(22.dp).clip(CircleShape).background(if (checked) c.blue else Color.Transparent)
+                        .then(if (checked) Modifier else Modifier.border(1.5.dp, c.sub, CircleShape)),
+                    contentAlignment = Alignment.Center,
+                ) { if (checked) Icon(Icons.Default.Check, null, Modifier.size(16.dp), tint = Color.White) }
+                Spacer(Modifier.width(12.dp))
+            }
             val name = p.name.ifEmpty { p.company.ifEmpty { p.phone.ifEmpty { "（名前なし）" } } }
             val parts = name.split(Regex("[ 　]"), limit = 2)
             Text(
@@ -364,7 +434,7 @@ private fun PersonRow(p: Person, accounts: List<Account>, c: Ios, last: Boolean,
             )
             if (p.starred) Icon(Icons.Default.Star, "お気に入り", Modifier.size(14.dp), tint = c.sub)
             if (accounts.size > 1) p.accounts.forEach { a -> Box(Modifier.padding(start = 4.dp).size(6.dp).clip(CircleShape).background(colorOf(a, accounts))) }
-            if (onCard != null) Text("名刺", Modifier.padding(start = 8.dp).clip(RoundedCornerShape(6.dp)).clickable(onClick = onCard).padding(horizontal = 4.dp, vertical = 2.dp),
+            if (onCard != null && !selecting) Text("名刺", Modifier.padding(start = 8.dp).clip(RoundedCornerShape(6.dp)).clickable(onClick = onCard).padding(horizontal = 4.dp, vertical = 2.dp),
                 color = c.blue, fontSize = 15.sp)
         }
         if (!last) Box(Modifier.fillMaxWidth().padding(start = 16.dp).height(0.5.dp).background(c.line))

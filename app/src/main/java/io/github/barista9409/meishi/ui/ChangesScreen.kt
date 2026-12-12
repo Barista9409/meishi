@@ -110,7 +110,7 @@ fun ChangesScreen(onBack: () -> Unit) {
                 }
             }
             if (entries.isEmpty()) item {
-                Text("まだありません。AI などが GitHub で名刺や連絡先を直すと、受け取ったときにここに出ます（30日のあいだ戻せます）",
+                Text("まだありません。AI などが GitHub で名刺や連絡先を直したときと、連絡先の画面で連絡先を消したときに、ここに出ます（30日のあいだ戻せます）",
                     Modifier.padding(16.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             items(entries, key = { it.key }) { e ->
@@ -138,7 +138,7 @@ fun ChangesScreen(onBack: () -> Unit) {
             onDismissRequest = { ask = null },
             text = { Text(when (e.action) {
                 ChangeLog.ADDED -> "足された「${e.title}」を消します。よろしいですか？"
-                ChangeLog.DELETED -> "消された「${e.title}」を元に戻します。よろしいですか？"
+                ChangeLog.DELETED, ChangeLog.DELETED_HERE -> "消した「${e.title}」を元に戻します。よろしいですか？"
                 ChangeLog.MOVED -> "「${e.title}」を ${e.folder} に戻します。よろしいですか？"
                 else -> "「${e.title}」を直す前の中身に戻します。よろしいですか？"
             }) },
