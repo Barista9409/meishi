@@ -594,13 +594,22 @@ private val LABEL_COLORS = listOf(
 internal fun labelColor(name: String): Color = LABEL_COLORS[Math.floorMod(name.hashCode(), LABEL_COLORS.size)]
 
 /** 色付きの小さな札 */
-/** 一覧の行で名前が使う幅の割合。残りにラベルを縦にそろえて置く */
+/** 一覧の行のラベルの列。入りきらなければ折り返す */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+internal fun LabelCell(labels: List<String>, modifier: Modifier) {
+    androidx.compose.foundation.layout.FlowRow(modifier.padding(start = 2.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        labels.forEach { LabelTag(it) }
+    }
+}
+
+/** 一覧の行で名前の列が使う幅の割合。残りがラベルの列 */
 internal const val NAME_SHARE = 0.55f
 
 @Composable
 internal fun LabelTag(name: String, big: Boolean = false) {
     val col = labelColor(name)
-    Text(name, Modifier.padding(start = 6.dp).widthIn(max = if (big) 200.dp else 96.dp).clip(RoundedCornerShape(6.dp)).background(col.copy(alpha = 0.18f))
+    Text(name, Modifier.padding(start = 6.dp).widthIn(max = if (big) 200.dp else 140.dp).clip(RoundedCornerShape(6.dp)).background(col.copy(alpha = 0.18f))
         .padding(horizontal = 6.dp, vertical = 1.dp), color = col, fontSize = if (big) 15.sp else 12.sp, fontWeight = FontWeight.SemiBold,
         maxLines = 1, overflow = TextOverflow.Ellipsis)
 }
@@ -752,7 +761,7 @@ private fun PersonRow(
 ) {
     Column(Modifier.fillMaxWidth().background(if (checked) c.fill else Color.Transparent).combinedClickable(onClick = onClick, onLongClick = onLongClick)) {
         // 右の索引と重ならないよう、索引の幅だけ空ける
-        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = if (indexShown) INDEX_WIDTH + 4.dp else 16.dp).height(44.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = if (indexShown) INDEX_WIDTH + 4.dp else 16.dp).heightIn(min = 44.dp).padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             // 選んでいる間は左に丸（選んだら青いチェック）
             if (selecting) {
                 Box(
@@ -770,13 +779,10 @@ private fun PersonRow(
                         withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) { append(parts[0]) }
                         if (parts.size > 1) append(" " + parts[1])
                     },
-                    Modifier.weight(if (p.labels.isEmpty()) 1f else NAME_SHARE), color = c.label, fontSize = 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    Modifier.weight(if (p.labels.isEmpty()) 1f else NAME_SHARE), color = c.label, fontSize = 17.sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
                 )
-                // ラベルは行の真ん中あたりから縦にそろえて、色付きの小さな札で
-                if (p.labels.isNotEmpty()) Row(Modifier.weight(1f - NAME_SHARE), verticalAlignment = Alignment.CenterVertically) {
-                    p.labels.take(2).forEach { LabelTag(it) }
-                    if (p.labels.size > 2) Text("+${p.labels.size - 2}", Modifier.padding(start = 4.dp), color = c.sub, fontSize = 12.sp)
-                }
+                // 表のように、名前の列とラベルの列に分ける。長い名前・たくさんのラベルは折り返す
+                if (p.labels.isNotEmpty()) LabelCell(p.labels.toList(), Modifier.weight(1f - NAME_SHARE))
             }
             if (p.starred) Icon(Icons.Default.PushPin, "ピン", Modifier.size(14.dp), tint = c.sub)
             if (accounts.size > 1) p.accounts.forEach { a -> Box(Modifier.padding(start = 4.dp).size(6.dp).clip(CircleShape).background(colorOf(a, accounts))) }

@@ -440,13 +440,9 @@ private fun CardRow(card: Card, c: Ios, last: Boolean, onOpen: (Long) -> Unit, o
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     val hasTags = card.needsReview || card.tagList.isNotEmpty()
                     Text(card.displayName.ifBlank { "（名前なし）" }, Modifier.weight(if (hasTags) NAME_SHARE else 1f), color = c.label, fontSize = 17.sp, fontWeight = FontWeight.SemiBold,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        maxLines = 2, overflow = TextOverflow.Ellipsis)
                     // ラベルは連絡先と同じく、行の真ん中あたりから縦にそろえる
-                    if (hasTags) Row(Modifier.weight(1f - NAME_SHARE), verticalAlignment = Alignment.CenterVertically) {
-                        if (card.needsReview) LabelTag("要確認")
-                        card.tagList.take(2).forEach { LabelTag(it) }
-                        if (card.tagList.size > 2) Text("+${card.tagList.size - 2}", Modifier.padding(start = 4.dp), color = c.sub, fontSize = 12.sp)
-                    }
+                    if (hasTags) LabelCell((if (card.needsReview) listOf("要確認") else emptyList()) + card.tagList, Modifier.weight(1f - NAME_SHARE))
                 }
                 val sub = affiliation(card)
                 if (sub.isNotBlank()) Text(sub, color = c.sub, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
