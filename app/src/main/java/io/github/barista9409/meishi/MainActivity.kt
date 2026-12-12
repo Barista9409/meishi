@@ -96,15 +96,16 @@ class MainActivity : FragmentActivity() {
                     contentWindowInsets = androidx.compose.foundation.layout.WindowInsets(0),
                     bottomBar = {
                         androidx.compose.material3.NavigationBar {
+                            // 連絡先を左（最初に開く）、名刺を右
                             NavigationBarItem(homeTab == 0, onClick = { homeTab = 0 },
-                                icon = { Icon(Icons.Default.Badge, null) }, label = { Text("名刺") })
-                            NavigationBarItem(homeTab == 1, onClick = { homeTab = 1 },
                                 icon = { Icon(Icons.Default.Contacts, null) }, label = { Text("連絡先") })
+                            NavigationBarItem(homeTab == 1, onClick = { homeTab = 1 },
+                                icon = { Icon(Icons.Default.Badge, null) }, label = { Text("名刺") })
                         }
                     },
                 ) { pad ->
                     androidx.compose.foundation.layout.Box(Modifier.padding(pad).consumeWindowInsets(pad)) {
-                        if (homeTab == 0) ListScreen(
+                        if (homeTab == 1) ListScreen(
                             vm, pendingUpdate,
                             onOpen = { nav.navigate("card/$it") },
                             onEdit = { nav.navigate("edit/$it") },
@@ -114,6 +115,7 @@ class MainActivity : FragmentActivity() {
                             onOpen = { nav.navigate("contact/$it") },
                             onOpenCard = { nav.navigate("card-uid/$it") },
                             onSettings = { nav.navigate("settings") },
+                            updateVersion = pendingUpdate?.versionName,
                         )
                     }
                 }

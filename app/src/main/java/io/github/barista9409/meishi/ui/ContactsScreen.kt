@@ -160,7 +160,7 @@ private fun rememberContacts(): Pair<List<Person>?, () -> Unit> {
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun ContactsScreen(onOpen: (Long) -> Unit, onOpenCard: (String) -> Unit, onSettings: () -> Unit) {
+fun ContactsScreen(onOpen: (Long) -> Unit, onOpenCard: (String) -> Unit, onSettings: () -> Unit, updateVersion: String? = null) {
     val c = ios()
     val (people, reload) = rememberContacts()
     val ctx = LocalContext.current
@@ -203,6 +203,13 @@ fun ContactsScreen(onOpen: (Long) -> Unit, onOpenCard: (String) -> Unit, onSetti
                 IconButton(onClick = onSettings) { Icon(Icons.Default.Settings, "設定", tint = c.blue) }
             }
         }
+        // 新しい版があれば知らせる（押すと設定のアップデートへ）
+        if (updateVersion != null && !selecting) Text(
+            "新しい版 $updateVersion があります。押すとアップデートします",
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).clip(RoundedCornerShape(12.dp)).background(c.blue)
+                .clickable(onClick = onSettings).padding(12.dp),
+            color = Color.White, fontSize = 15.sp,
+        )
         if (confirmDelete) AlertDialog(
             onDismissRequest = { confirmDelete = false },
             title = { Text("${selected.size}人の連絡先を削除しますか？") },
