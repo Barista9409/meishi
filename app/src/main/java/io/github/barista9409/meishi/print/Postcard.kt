@@ -92,78 +92,81 @@ object Postcard {
         // 郵便番号
         Atena.digits(a.postal).take(7).forEachIndexed { i, ch -> centered(canvas, ch.toString(), TO_BOX_X[i] + TO_BOX_W / 2, TO_BOX_Y + TO_BOX_H / 2, 5.6f, ink) }
 
-        // 住所（右から縦に）。1行目は郵便番号の枠の右端にそろえ、枠の少し下から。
-        // 2行目（建物など）は1行目の左に、1字以上下げて、下を1行目の終わりにそろえる
+        // 決まりはパイロットの「はがきを書こう」に合わせる：
+        // 宛名は郵便番号の1桁目と2桁目の間を中心に、姓と名をあけず等分に、枠の下からはがきの下の方まで。「様」をいちばん大きく。
+        // 住所は7桁目の枠を中心に宛名より小さく。2行目は半字下げて、さらに小さく。
+        // 差出人は名前の中心を差出人の郵便番号の2桁目と3桁目の間に、左端を切手の左端にそろえ（左に寄せる）、全体で2番目に大きく。
+        // 住所は名前の右に、1字ほど上から（斜めに）、差出人の郵便番号の枠の右端より出ないように
         val lines = a.address.map { Atena.vertical(it) }.filter { it.isNotBlank() }
-        val addrSize = 5.6f
-        val addrTop = 25f
-        val addrBottom = 118f
-        val addrX = 88f
-        val line1Len = minOf(lines.firstOrNull()?.length?.times(addrSize) ?: 0f, addrBottom - addrTop)
+        val addrSize = 5.4f
+        val addrTop = TO_BOX_Y + TO_BOX_H + 4f
+        val addrBottom = 120f
+        val addrX = TO_BOX_X[6] + TO_BOX_W / 2
         lines.forEachIndexed { i, line ->
-            val x = addrX - i * (addrSize + 1.6f)
-            if (i == 0) vertical(canvas, line, x, addrTop, addrBottom - addrTop, addrSize, ink)
+            if (i == 0) vertical(canvas, line, addrX, addrTop, addrBottom - addrTop, addrSize, ink)
             else {
-                val len = minOf(line.length * addrSize, addrBottom - addrTop - addrSize)
-                val t = maxOf(addrTop + addrSize * 1.5f, addrTop + line1Len - len)
-                vertical(canvas, line, x, t, addrBottom - t, addrSize, ink)
+                val sz = addrSize * 0.85f
+                val t = addrTop + addrSize * (0.5f + i * 0.5f)
+                vertical(canvas, line, addrX - addrSize - 1.2f - (i - 1) * (sz + 1f), t, addrBottom - t, sz, ink)
             }
         }
-        // 会社・部署（住所の左に、住所より小さく、名前より上から）
+        // 会社・部署（住所の左に、住所より小さく）
         val org = (if (a.showOrg) listOf(a.company, a.department) else emptyList()).filter { it.isNotBlank() }.map { Atena.vertical(it) }
-        val orgX0 = addrX - lines.size.coerceAtLeast(1) * (addrSize + 1.6f) - 1.5f
-        org.forEachIndexed { i, t -> vertical(canvas, t, orgX0 - i * 5.6f, addrTop + addrSize * 2, 62f, 4.6f, ink) }
+        val orgX0 = addrX - lines.size.coerceAtLeast(1) * (addrSize + 1.2f) - 1f
+        org.forEachIndexed { i, t -> vertical(canvas, t, orgX0 - i * 5.4f, addrTop + addrSize * 1.5f, 60f, 4.4f, ink) }
 
-        // 名前（まん中に大きく、上下に均等に配る）。姓と名の間は少しあけ、敬称は同じ大きさで名のすぐ下に。
-        // 連名は左に並べ、名の頭と敬称の高さをそろえる（姓が違う人は「姓 名」で同じ形に）
+        // 宛名
         val people = buildList {
             add(a.family to a.given)
             a.joint.forEach { j -> val p = j.trim().split(Regex("[ \u3000]+"), limit = 2); add(if (p.size == 2) p[0] to p[1] else "" to p[0]) }
         }
         val famLen = people.maxOf { it.first.length }
         val givLen = people.maxOf { it.second.length }
-        val nameGap = if (givLen > 0 && famLen > 0) 0.4f else 0f
-        val honGap = 0.4f
-        val chars = famLen + givLen + a.honorific.length
-        val units = chars + nameGap + honGap
-        val top = 31f
-        val span = 92f   // 名前から敬称までの長さのめやす（はがきの下から 25mm ほどあける）
-        val nameSize = minOf(if (people.size >= 3) 11f else if (people.size == 2) 13f else 15f, span / units)
-        // 短い名前は字の間を少しあけて、間延びしすぎない程度に長さをそろえる
-        val track = ((span - units * nameSize) / maxOf(chars - 1, 1)).coerceIn(0f, nameSize * 0.35f)
-        val step = nameSize + track
-        val colGap = nameSize * 1.25f
-        val centerX = (if (org.isEmpty()) 51f else 47f) + (people.size - 1) * colGap / 2
-        val givenTop = top + famLen * step + nameGap * nameSize
-        val honTop = givenTop + givLen * step + (honGap * nameSize)
+        val slots = famLen + givLen + a.honorific.length
+        val top = TO_BOX_Y + TO_BOX_H + 7f
+        val bottom = FROM_BOX_Y - 6f
+        val step = (bottom - top) / maxOf(slots, 1)   // 等分
+        val nameSize = minOf(step * 0.9f, if (people.size >= 3) 11f else if (people.size == 2) 13.5f else 16f)
+        val honSize = minOf(step * 0.98f, nameSize * 1.12f)   // 「様」をいちばん大きく
+        val colGap = nameSize * 1.3f
+        val nameCenter = TO_BOX_X[0] + TO_BOX_W + (TO_BOX_X[1] - TO_BOX_X[0] - TO_BOX_W) / 2
+        val centerX = (if (org.isEmpty()) nameCenter else nameCenter - 3f) + (people.size - 1) * colGap / 2
+        fun slotTop(k: Int, sz: Float) = top + k * step + (step - sz) / 2
         people.forEachIndexed { i, (fam, giv) ->
             val x = centerX - i * colGap
             // 姓は名の上にそろえて下づめ（連名で名だけの人は姓を書かない）
-            if (fam.isNotEmpty()) spaced(canvas, fam, x, top + (famLen - fam.length) * step, nameSize, step, ink)
-            if (giv.isNotEmpty()) spaced(canvas, giv, x, givenTop, nameSize, step, ink)
-            spaced(canvas, a.honorific, x, honTop, nameSize, step, ink)
+            fam.forEachIndexed { k, ch -> vertical(canvas, ch.toString(), x, slotTop(famLen - fam.length + k, nameSize), nameSize, nameSize, ink) }
+            giv.forEachIndexed { k, ch -> vertical(canvas, ch.toString(), x, slotTop(famLen + k, nameSize), nameSize, nameSize, ink) }
+            a.honorific.forEachIndexed { k, ch -> vertical(canvas, ch.toString(), x, slotTop(famLen + givLen + k, honSize), honSize, honSize, ink) }
         }
 
-        // 差出人（左下）。住所は右に小さく、名前は左に大きく。どちらも下を郵便番号の枠の上でそろえる
+        // 差出人（左下）
         if (s.show && (s.family.isNotBlank() || s.address.any { it.isNotBlank() })) {
             Atena.digits(s.postal).take(7).forEachIndexed { i, ch -> centered(canvas, ch.toString(), FROM_BOX_X[i] + FROM_BOX_W / 2, FROM_BOX_Y + FROM_BOX_H / 2, 4f, ink) }
-            val bottom = 123f
-            val sl = s.address.map { Atena.vertical(it) }.filter { it.isNotBlank() }
-            val az = 3.6f
-            sl.forEachIndexed { i, line ->
-                val len = minOf(line.length * az, 48f)
-                vertical(canvas, line, 32f - i * (az + 1f), if (i == 0) bottom - 4f - len else bottom - len, len, az, ink)
-            }
             val me = listOf(s.family to s.given) + s.joint.map { "" to it }
-            val fz = 5.4f
-            val sx = 32f - sl.size.coerceAtLeast(1) * (az + 1f) - fz * 0.6f
             val sFam = s.family.length; val sGiv = me.maxOf { it.second.length }
-            val sLen = (sFam + sGiv + (if (sFam > 0 && sGiv > 0) 0.4f else 0f)) * fz
-            val sTop = bottom - sLen
+            val sBottom = FROM_BOX_Y - 4f
+            val fz = minOf(7f, 52f / maxOf(sFam + sGiv, 1))   // 全体で2番目に大きく
+            val sGap = fz * 1.25f
+            // いちばん左の名前の中心を郵便番号の2桁目と3桁目の間に（左端が切手の左端あたり）。連名は右へ
+            val leftX = FROM_BOX_X[2]
+            val sTop = sBottom - (sFam + sGiv) * fz
             me.forEachIndexed { i, (fam, giv) ->
-                val x = sx - i * fz * 1.3f
-                if (fam.isNotEmpty()) spaced(canvas, fam, x, sTop, fz, fz, ink)
-                if (giv.isNotEmpty()) spaced(canvas, giv, x, bottom - sGiv * fz, fz, fz, ink)
+                val x = leftX + (me.size - 1 - i) * sGap
+                fam.forEachIndexed { k, ch -> vertical(canvas, ch.toString(), x, sTop + k * fz, fz, fz, ink) }
+                giv.forEachIndexed { k, ch -> vertical(canvas, ch.toString(), x, sTop + (sFam + k) * fz, fz, fz, ink) }
+            }
+            // 住所：名前の右に、名前より1字ほど上から。差出人の郵便番号の枠の右端より出ない
+            val sl = s.address.map { Atena.vertical(it) }.filter { it.isNotBlank() }
+            val az = 3.8f
+            val right = FROM_BOX_X[6] + FROM_BOX_W
+            val nameRight = leftX + (me.size - 1) * sGap + fz / 2
+            sl.forEachIndexed { i, line ->
+                val sz = if (i == 0) az else az * 0.9f
+                val x = minOf(right - az / 2, nameRight + 1.5f + az / 2 + (sl.size - 1) * (az + 0.8f)) - i * (az + 0.8f)
+                // 名前より1字ほど上から。長い住所はさらに上から始めて、字を縮めない
+                val t = minOf(sTop - fz + i * az, sBottom - line.length * sz).coerceAtLeast(60f)
+                vertical(canvas, line, x, t, sBottom - t, sz, ink)
             }
         }
         canvas.restore()
