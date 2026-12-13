@@ -19,7 +19,7 @@ object PrintDoc {
     private const val PT = 72f / 25.4f
 
     /** はがき1枚1ページの PDF を書く */
-    fun write(context: Context, list: List<Atena>, sender: Sender, offsetX: Float, offsetY: Float, out: OutputStream, font: String = "serif") {
+    fun write(context: Context, list: List<Atena>, sender: Sender, offsetX: Float, offsetY: Float, out: OutputStream, font: String = Postcard.DEFAULT_FONT) {
         val tf = Postcard.typeface(context, font)
         val doc = PdfDocument()
         try {
@@ -33,7 +33,7 @@ object PrintDoc {
     }
 
     /** 印刷の画面を開く（用紙ははがきを選んでおく） */
-    fun print(context: Context, list: List<Atena>, sender: Sender, offsetX: Float, offsetY: Float, title: String, font: String = "serif") {
+    fun print(context: Context, list: List<Atena>, sender: Sender, offsetX: Float, offsetY: Float, title: String, font: String = Postcard.DEFAULT_FONT) {
         val pm = context.getSystemService(Context.PRINT_SERVICE) as PrintManager
         val attrs = PrintAttributes.Builder().setMediaSize(PrintAttributes.MediaSize.JPN_HAGAKI)
             .setMinMargins(PrintAttributes.Margins.NO_MARGINS).setColorMode(PrintAttributes.COLOR_MODE_MONOCHROME).build()

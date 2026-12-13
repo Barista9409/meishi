@@ -1054,7 +1054,7 @@ private fun AtenaEditor(a: Atena, f: Atena.Fix?, store: PrintStore, sender: Send
         company = company.trim(), department = dept.trim(), postal = postal.trim(), address = listOf(l1.trim(), l2.trim()).filter { it.isNotEmpty() })
     // もとの連絡先・名刺に書ける項目を変えたか
     val sourceChanged = a.diff(edited)?.touchesSource == true
-    val font = remember { store.font }
+    val font = remember { Postcard.usable(ctx, store.font) }
     var bmp by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
     LaunchedEffect(edited) {
         kotlinx.coroutines.delay(150)
@@ -1159,10 +1159,10 @@ private fun PreviewPane(list: List<Atena>, store: PrintStore, sender: Sender, ti
     BackHandler(onBack = onBack)
     var ox by remember { mutableFloatStateOf(store.offsetX) }
     var oy by remember { mutableFloatStateOf(store.offsetY) }
-    var font by remember { mutableStateOf(store.font) }
+    var font by remember { mutableStateOf(Postcard.usable(ctx, store.font)) }
     var fonts by remember { mutableStateOf(Postcard.fonts(ctx)) }
     var grid by rememberSaveable { mutableStateOf(false) }
-    // フォントを足す（本人が持っている .ttf / .otf。アプリの中に写す）
+    // フォントを足す（本人が持っている .ttf / .otf / .ttc。アプリの中に写す）
     val addFont = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) scope.launch {
             val id = withContext(Dispatchers.IO) {
@@ -1175,7 +1175,7 @@ private fun PreviewPane(list: List<Atena>, store: PrintStore, sender: Sender, ti
                     "file:${f.name}"
                 }.getOrNull()
             }
-            if (id == null) Toast.makeText(ctx, "フォントを読めませんでした（.ttf か .otf を選んでください）", Toast.LENGTH_LONG).show()
+            if (id == null) Toast.makeText(ctx, "フォントを読めませんでした（.ttf・.otf・.ttc を選んでください）", Toast.LENGTH_LONG).show()
             else { fonts = Postcard.fonts(ctx); font = id; store.font = id }
         }
     }

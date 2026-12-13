@@ -45,7 +45,7 @@ class PrintStore(context: Context) {
     var toSource: Boolean get() = p.getBoolean("to_source", true); set(v) { p.edit().putBoolean("to_source", v).apply() }
 
     /** 宛名のフォント（Postcard.fonts の ID） */
-    var font: String get() = p.getString("font", "serif")!!; set(v) { p.edit().putString("font", v).apply() }
+    var font: String get() = p.getString("font", null) ?: Postcard.DEFAULT_FONT; set(v) { p.edit().putString("font", v).apply() }
 
     fun fix(key: String): Atena.Fix? = runCatching {
         val o = JSONObject(p.getString("fix:$key", null) ?: return null)

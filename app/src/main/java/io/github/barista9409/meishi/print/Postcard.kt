@@ -44,18 +44,26 @@ object Postcard {
 
     private val cache = mutableMapOf<String, Typeface>()
 
-    /** アプリに入れてあるフォント（SIL OFL 1.1。JIS 第1・第2水準に絞ってある。ない字は端末の字で出る） */
+    /** アプリに入れてあるフォント（ライセンスは assets/fonts/README_fonts.txt） */
     private val BUNDLED = listOf(
-        "YujiSyuku.ttf" to "毛筆・楷書", "YujiBoku.ttf" to "毛筆・太字", "ZenKurenaido.ttf" to "筆ペン",
-        "KleeOne.ttf" to "手書き", "ShipporiMincho.ttf" to "明朝・上品",
+        "KouzanMouhitsu.ttf" to "毛筆（衡山毛筆）", "Harenosora.otf" to "明朝（はれのそら明朝）", "Kokoro.otf" to "明朝・細身（こころ明朝体）",
+        "ShipporiMincho.ttf" to "明朝・上品（しっぽり明朝）",
     )
+    private val BUNDLED_AFTER = listOf("KleeOne.ttf" to "手書き風（Klee One）")
 
-    /** 選べるフォント（ID・名前）：明朝・ゴシック・アプリに入れたフォントと、本人が足したフォント */
+    /** 最初に選んでおくフォント */
+    const val DEFAULT_FONT = "asset:KouzanMouhitsu.ttf"
+
+    /** 選べるフォント（ID・名前）：アプリに入れたフォント・ゴシック（端末の Noto Sans）と、本人が足したフォント */
     fun fonts(context: Context): List<Pair<String, String>> =
-        listOf("serif" to "明朝", "sans" to "ゴシック") + BUNDLED.map { (f, n) -> "asset:$f" to n } + (File(context.filesDir, "fonts").listFiles()?.sortedBy { it.name }?.map { "file:${it.name}" to it.nameWithoutExtension }.orEmpty())
+        BUNDLED.map { (f, n) -> "asset:$f" to n } + ("sans" to "ゴシック（Noto Sans）") + BUNDLED_AFTER.map { (f, n) -> "asset:$f" to n } +
+            (File(context.filesDir, "fonts").listFiles()?.sortedBy { it.name }?.map { "file:${it.name}" to it.nameWithoutExtension }.orEmpty())
+
+    /** 選べなくなったフォント（前の版の明朝・毛筆など）は最初のフォントに */
+    fun usable(context: Context, id: String): String = if (fonts(context).any { it.first == id }) id else DEFAULT_FONT
 
     /** フォント（id は fonts() の ID。なければ明朝。端末に明朝がなければふつうの字） */
-    fun typeface(context: Context, id: String = "serif"): Typeface = cache.getOrPut(id) {
+    fun typeface(context: Context, id: String = DEFAULT_FONT): Typeface = cache.getOrPut(id) {
         runCatching {
             when {
                 id.startsWith("file:") -> Typeface.createFromFile(File(File(context.filesDir, "fonts"), id.removePrefix("file:")))
@@ -232,7 +240,7 @@ object Postcard {
      */
     private fun glyph(canvas: Canvas, ch: Char, x: Float, top: Float, size: Float, p: Paint) {
         if (ch == ' ' || ch == '\u3000' || ch == '―' || ch in ROTATE || ch in SMALL || ch in PUNCT || isLatin(ch)) { vertical(canvas, ch.toString(), x, top, size, size, p); return }
-        p.textSize = size; p.textAlign = Paint.Align.LEFT
+        p.textSize = size * inkScale(p); p.textAlign = Paint.Align.LEFT
         val path = android.graphics.Path()
         p.getTextPath(ch.toString(), 0, 1, 0f, 0f, path)
         val b = android.graphics.RectF(); path.computeBounds(b, true)
@@ -241,13 +249,24 @@ object Postcard {
         p.textAlign = Paint.Align.CENTER
     }
 
+    private val inkScales = mutableMapOf<Typeface?, Float>()
+
+    /** フォントごとの字の見た目の大きさをそろえる倍率（「国」の形が字の枠の 0.92 ほどになるように。0.95〜1.2 倍） */
+    private fun inkScale(p: Paint): Float = inkScales.getOrPut(p.typeface) {
+        val q = Paint(p).apply { textSize = 100f; textAlign = Paint.Align.LEFT }
+        val path = android.graphics.Path(); q.getTextPath("国", 0, 1, 0f, 0f, path)
+        val b = android.graphics.RectF(); path.computeBounds(b, true)
+        val ink = maxOf(b.width(), b.height()) / 100f
+        if (ink <= 0f) 1f else (0.92f / ink).coerceIn(0.95f, 1.2f).let { if (it < 1.03f) 1f else it }
+    }
+
     /** 名前用：1字ずつ step の間隔で縦に置く */
     private fun spaced(canvas: Canvas, text: String, x: Float, top: Float, size: Float, step: Float, p: Paint) {
         text.forEachIndexed { i, ch -> vertical(canvas, ch.toString(), x, top + i * step, size, size, p) }
     }
 
     /** 見本の画像（幅 px） */
-    fun preview(context: Context, a: Atena, s: Sender, widthPx: Int, offsetX: Float, offsetY: Float, font: String = "serif"): Bitmap {
+    fun preview(context: Context, a: Atena, s: Sender, widthPx: Int, offsetX: Float, offsetY: Float, font: String = DEFAULT_FONT): Bitmap {
         val scale = widthPx / W
         val bmp = Bitmap.createBitmap(widthPx, (H * scale).toInt(), Bitmap.Config.ARGB_8888)
         val c = Canvas(bmp)
