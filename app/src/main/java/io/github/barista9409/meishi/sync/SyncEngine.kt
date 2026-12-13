@@ -76,6 +76,8 @@ class SyncEngine(private val context: Context) {
         progress("GitHub を確かめています")
         val head = gh.head()
         val tree = gh.tree(head.tree)
+        // 読むものが多いときは、まとめて1回で受け取っておく（うまくいかなければ1件ずつ）
+        runCatching { gh.prefetch(head.commit, tree) }
         val remoteUids0 = tree.keys.filter { it.startsWith(CARDS) && it.endsWith(".json") }
         var state = loadState()
         // GitHub 側に名刺が1枚もないとき（別のリポジトリに変えた・作り直したなど）は、端末の名刺を消さずに全部送り直す

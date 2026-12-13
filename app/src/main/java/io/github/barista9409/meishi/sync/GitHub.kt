@@ -88,13 +88,43 @@ class GitHub(private val repo: String, private val token: String, private val ca
      */
     private fun cached(sha: String): java.io.File? = cacheDir?.let { java.io.File(it, sha) }
 
+    @Volatile private var cacheChecked = false
+
     private fun keep(sha: String, bytes: ByteArray) {
         val f = cached(sha) ?: return
         if (bytes.size > CACHE_MAX_BYTES) return
         runCatching {
-            f.parentFile?.let { d -> d.mkdirs(); if ((d.list()?.size ?: 0) > CACHE_MAX_FILES) d.listFiles()?.forEach { it.delete() } }
+            if (!cacheChecked) f.parentFile?.let { d ->
+                d.mkdirs(); cacheChecked = true
+                if ((d.list()?.size ?: 0) > CACHE_MAX_FILES) d.listFiles()?.forEach { it.delete() }
+            }
             val tmp = java.io.File(f.path + ".tmp"); tmp.writeBytes(bytes); tmp.renameTo(f)
         }
+    }
+
+    /**
+     * 控えにない .json（連絡先・名刺・帳面）がたくさんあるときは、1件ずつ取りに行かず、リポジトリを zip で
+     * 1回だけ受け取って控えに入れる（1件1回だと、初めての同期やアカウントをそろえたときに1時間の上限を超えるため）
+     */
+    fun prefetch(commit: String, tree: Map<String, String>) {
+        if (cacheDir == null) return
+        val want = tree.filter { (p, sha) -> p.endsWith(".json") && cached(sha)?.isFile != true }.values.toSet()
+        if (want.size < PREFETCH_MIN) return
+        val c = open("/zipball/$commit", "GET")
+        c.instanceFollowRedirects = true
+        c.readTimeout = 180_000
+        try {
+            if (c.responseCode >= 400) return
+            java.util.zip.ZipInputStream(c.inputStream.buffered()).use { z ->
+                while (true) {
+                    val e = z.nextEntry ?: break
+                    if (e.isDirectory || !e.name.endsWith(".json")) continue
+                    val bytes = z.readBytes()
+                    val sha = blobSha(bytes)
+                    if (sha in want) keep(sha, bytes)
+                }
+            }
+        } finally { c.disconnect() }
     }
 
     fun blob(sha: String): ByteArray {
@@ -140,6 +170,8 @@ class GitHub(private val repo: String, private val token: String, private val ca
     companion object {
         private const val CACHE_MAX_BYTES = 64 * 1024
         private const val CACHE_MAX_FILES = 20_000
+        /** 控えにない .json がこれより多ければ、zip でまとめて受け取る */
+        private const val PREFETCH_MIN = 50
         /** Git が中身から付ける名前（blob の sha1）。送らずに変わったかを確かめるのに使う */
         fun blobSha(bytes: ByteArray): String {
             val md = java.security.MessageDigest.getInstance("SHA-1")
