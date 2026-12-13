@@ -122,11 +122,11 @@ fun PrintScreen(vm: MainViewModel) {
         }
     }
     importing?.let { rows ->
-        ImportPane(rows, books, c, onDismiss = { importing = null }) { name, mark, mourn, extra, fallback ->
+        ImportPane(rows, books, c, onDismiss = { importing = null }) { name, mourn, extra, fallback ->
             importing = null
             // 年ごとの帳面へ（同じ年・同じ名前の帳面があれば、名前で同じ人を探して足す）
             var n = 0
-            for ((y, es) in Book.fromRows(rows, fallback, mark, mourn, extra)) {
+            for ((y, es) in Book.fromRows(rows, fallback, mourn, extra)) {
                 val have = bookStore.all().firstOrNull { it.year == y && it.name == name }
                 bookStore.save((have ?: Book(year = y, name = name)).mergeEntries(es)); n++
             }
@@ -163,6 +163,8 @@ fun PrintScreen(vm: MainViewModel) {
                             val ls = b.allLabels.filter { l -> b.entries.any { l in it.labels } }.joinToString("・") { l ->
                                 val n = b.count(l); "$l ${n.all}" + if (n.sent > 0) "（送った ${n.sent}）" else ""
                             }
+                            val all = b.count()
+                            Text("送った ${all.sent}・届いた ${all.got}", color = c.sub, fontSize = 13.sp)
                             if (ls.isNotEmpty()) Text(ls, color = c.sub, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         }
                         Text("›", color = c.sub, fontSize = 24.sp)
@@ -209,8 +211,8 @@ private fun migrateLabels(ctx: android.content.Context, people: List<ContactsRea
         val es = list.groupBy { it.first }.map { (p, ls) ->
             val kinds = ls.map { it.third.groupValues[1] + it.third.groupValues[3] }
             val (f, g) = Book.Entry.splitName(p.name)
-            Book.Entry(link = "c:${p.lookupKey}", family = f, given = g, labels = listOfNotNull("年賀状", "喪中".takeIf { "喪中" in kinds }),
-                sent = if ("年賀" in kinds) setOf("年賀状") else emptySet(), got = if ("年賀着" in kinds) setOf("年賀状") else emptySet(), fill = true)
+            Book.Entry(link = "c:${p.lookupKey}", family = f, given = g, labels = listOfNotNull("喪中".takeIf { "喪中" in kinds }),
+                sent = if ("年賀" in kinds) setOf(Book.BOOK) else emptySet(), got = if ("年賀着" in kinds) setOf(Book.BOOK) else emptySet(), fill = true)
         }
         val b = bookStore.all().firstOrNull { it.year == y && it.name == "年賀状" } ?: Book(year = y, name = "年賀状")
         bookStore.save(b.mergeEntries(es)); n++
@@ -304,7 +306,7 @@ private fun BookScreen(book: Book, books: List<Book>, people: List<ContactsReade
         return
     }
 
-    val list = book.entries.filter { e -> sel?.let { filter.keep(it, e) } ?: true }
+    val list = book.entries.filter { e -> filter.keep(sel ?: Book.BOOK, e) }
     Column(Modifier.fillMaxSize().background(c.bg).statusBarsPadding()) {
         Row(Modifier.fillMaxWidth().height(44.dp), verticalAlignment = Alignment.CenterVertically) {
             Row(Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClick = onBack).padding(horizontal = 8.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -328,15 +330,15 @@ private fun BookScreen(book: Book, books: List<Book>, people: List<ContactsReade
         Text(book.title, Modifier.padding(horizontal = 16.dp).clickable { settings = true }, fontSize = 28.sp, fontWeight = FontWeight.Bold, color = c.label)
         // ラベルで絞る
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Pill("全員 ${book.entries.size}", sel == null, c) { sel = null }
+            Pill("全員 ${book.entries.size}", sel == null, c) { sel = null; filter = Book.Filter.ALL }
             labels.forEach { l -> Pill("$l ${book.entries.count { l in it.labels }}", sel == l, c) { sel = l; filter = Book.Filter.ALL } }
             Pill("＋ ラベル", false, c) { newLabelFor = emptyList() }
         }
-        sel?.let { l ->
+        (sel ?: Book.BOOK).let { l ->
             Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Book.Filter.entries.forEach { f ->
                     val n = book.entries.count { f.keep(l, it) }
-                    if (f == Book.Filter.ALL || n > 0 || filter == f) Pill("${f.title} $n", filter == f, c) { filter = f }
+                    if (f == Book.Filter.ALL || n > 0 || filter == f) Pill((if (f == Book.Filter.ALL) "" else "${book.sendName(l)}：") + "${f.title} $n", filter == f, c) { filter = f }
                 }
             }
         }
@@ -356,17 +358,20 @@ private fun BookScreen(book: Book, books: List<Book>, people: List<ContactsReade
                         Text(" " + a.problems.joinToString("・"), color = Color(0xFFFF9500), fontSize = 13.sp)
                     }
                     FlowRow(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        val sent = Book.BOOK in e.sent; val got = Book.BOOK in e.got
+                        Mark("送った", sent, c.blue, c) { onSave(book.mark(listOf(e.id), Book.BOOK, sent = !sent)) }
+                        Mark("届いた", got, Color(0xFF34C759), c) { onSave(book.mark(listOf(e.id), Book.BOOK, got = !got)) }
                         e.labels.forEach { l -> EntryLabel(book, e, l, c, onSave) }
                         AddLabelChip(book, e, c, onNew = { newLabelFor = listOf(e.id) }) { l -> onSave(book.setLabel(listOf(e.id), l, true)) }
                     }
                 }
             }
         }
-        val left = sel?.let { book.toPrint(it).size }
+        val left = book.toPrint(sel ?: Book.BOOK).size
         Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             OutlinedButton(onClick = { adding = true }, modifier = Modifier.weight(1f)) { Text("＋ 人を足す") }
-            Button(onClick = { printing = true }, enabled = labels.isNotEmpty(), modifier = Modifier.weight(1.4f)) {
-                Text(if (left != null) "${sel}を刷る（${left}枚）" else "刷る…", maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Button(onClick = { printing = true }, enabled = book.entries.isNotEmpty(), modifier = Modifier.weight(1.4f)) {
+                Text("${book.sendName(sel ?: Book.BOOK)}を刷る（${left}枚）", maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
     }
@@ -381,7 +386,7 @@ private fun BookScreen(book: Book, books: List<Book>, people: List<ContactsReade
                     val a = Sources.fromContacts(ctx, ps).associateBy { it.key } + Sources.fromCards(cards.filter { cd -> "n:${cd.uid}" in picked }).associateBy { it.key }
                     picked.mapNotNull { k -> a[k]?.let { Book.Entry.of(it.with(store.fix(it.key))) } }
                 }.getOrDefault(emptyList())
-            }.map { e -> e.copy(labels = ls, got = if (got) ls.toSet() else emptySet()) }
+            }.map { e -> e.copy(labels = ls, got = if (got) setOf(Book.BOOK) else emptySet()) }
             onSave(book.add(es))
         }
     }
@@ -544,23 +549,34 @@ private fun LinkPane(book: Book, people: List<ContactsReader.Person>, c: Ios, on
 @Composable
 private fun PrintSetup(book: Book, store: PrintStore, c: Ios, initial: String?, onSave: (Book) -> Unit, onBack: () -> Unit) {
     BackHandler(onBack = onBack)
-    val choices = book.allLabels
-    var send by rememberSaveable { mutableStateOf(initial?.takeIf { it in choices } ?: choices.firstOrNull().orEmpty()) }
+    // 送るもの：帳面そのもの（年賀状の帳面なら年賀状）か、ラベル（寒中見舞い など）
+    val choices = listOf(Book.BOOK) + book.allLabels
+    var send by rememberSaveable { mutableStateOf(initial?.takeIf { it in choices } ?: Book.BOOK) }
     var filters by remember { mutableStateOf(setOf<String>()) }
     // 外すラベル：最初は「喪中」があれば選んでおく（外せる）
     var exclude by remember { mutableStateOf(choices.filter { it == "喪中" && it != send }.toSet()) }
     var off by remember { mutableStateOf(setOf<String>()) }
     var senderEdit by remember { mutableStateOf(false) }
     var preview by remember { mutableStateOf(false) }
-    val sender = book.senderFor(send, filters) ?: book.senders.entries.firstOrNull { it.key.startsWith(send) }?.value ?: store.sender
+    var page by rememberSaveable { mutableIntStateOf(0) }
+    var editing by remember { mutableStateOf<Book.Entry?>(null) }
+    val sender = book.senderFor(send, filters) ?: book.senders.entries.firstOrNull { it.key.startsWith(send.ifEmpty { "*" }) }?.value ?: store.sender
     val targets = book.toPrint(send, filters, exclude)
     val picked = targets.filter { it.id !in off }
     val printList = picked.map { it.atena() }
-    val title = "${book.year}年 " + (listOf(send) + filters.sorted()).joinToString("・")
+    val title = "${book.year}年 " + (listOf(book.sendName(send)) + filters.sorted()).joinToString("・")
 
+    editing?.let { e ->
+        // 見本から宛名を直す（帳面に保存）
+        AtenaEditor(e.atena(), null, store, sender, c, null, onDismiss = { editing = null }, onReset = {}) { edited, _ ->
+            editing = null; onSave(book.update(e.id) { it.with(edited) })
+        }
+        return
+    }
     if (preview && printList.isNotEmpty()) {
-        PreviewPane(printList, store, sender, title, c, "刷り終わったら：この${printList.size}人の「$send」に「送った」を付ける",
-            onMarkSent = { onSave(book.withSender(send, filters, sender).mark(picked.map { it.id }, send, sent = true)) }) { preview = false }
+        PreviewPane(printList, store, sender, title, c, "刷り終わったら：この${printList.size}人の「${book.sendName(send)}」に「送った」を付ける",
+            onMarkSent = { onSave(book.withSender(send, filters, sender).mark(picked.map { it.id }, send, sent = true)) }, page0 = page,
+            onEdit = { a, i -> page = i; editing = book.entries.firstOrNull { "b:${it.id}" == a.key } }) { preview = false }
         return
     }
     Column(Modifier.fillMaxSize().background(c.grouped).statusBarsPadding().navigationBarsPadding()) {
@@ -571,11 +587,12 @@ private fun PrintSetup(book: Book, store: PrintStore, c: Ios, initial: String?, 
         }
         LazyColumn(Modifier.weight(1f).padding(horizontal = 16.dp)) {
             item {
-                Text("送るもの（このラベルに「送った」を付けます）", color = c.sub, fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp, bottom = 4.dp))
+                Text("送るもの（刷ったあと、これに「送った」を付けます）", color = c.sub, fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp, bottom = 4.dp))
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    choices.forEach { l -> FilterChip(send == l, onClick = { send = l; filters = filters - l; exclude = exclude - l; off = emptySet() }, label = { Text("$l ${book.toPrint(l).size}") }) }
+                    choices.forEach { l -> FilterChip(send == l, onClick = { send = l; filters = filters - l; exclude = exclude - l; off = emptySet() },
+                        label = { Text(book.sendName(l) + (if (l == Book.BOOK) "（全員）" else "") + " ${book.toPrint(l).size}") }) }
                 }
-                val others = choices.filter { it != send }
+                val others = book.allLabels.filter { it != send }
                 if (others.isNotEmpty()) {
                     Text("絞り込む（全部付いている人だけ）", color = c.sub, fontSize = 13.sp, modifier = Modifier.padding(top = 12.dp, bottom = 4.dp))
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -644,8 +661,8 @@ private fun AddPeopleSheet(book: Book, people: List<ContactsReader.Person>, card
                     book.allLabels.forEach { l -> FilterChip(l in labels, onClick = { labels = if (l in labels) labels - l else labels + l }, label = { Text(l) }) }
                 }
             }
-            if (labels.isNotEmpty()) Row(verticalAlignment = Alignment.CenterVertically) {
-                Checkbox(got, { got = it }); Text("相手から届いた（選んだラベルに「届いた」を付ける）", color = c.label, fontSize = 14.sp)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Checkbox(got, { got = it }); Text("相手から届いた（「届いた」を付ける）", color = c.label, fontSize = 14.sp)
             }
             LazyColumn(Modifier.weight(1f)) {
                 items(shown, key = { it.first }) { (k, n, _) ->
@@ -808,23 +825,22 @@ private fun NewBookDialog(books: List<Book>, people: List<ContactsReader.Person>
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 private fun ImportPane(rows: List<NengaRow>, books: List<Book>, c: Ios, onDismiss: () -> Unit,
-                       onDone: (name: String, mark: String, mourn: String, extra: List<String>, fallbackYear: Int) -> Unit) {
+                       onDone: (name: String, mourn: String, extra: List<String>, fallbackYear: Int) -> Unit) {
     BackHandler(onBack = onDismiss)
     val today = remember { java.time.LocalDate.now() }
     var name by remember { mutableStateOf("年賀状") }
-    var mark by remember { mutableStateOf("年賀状") }
     var mourn by remember { mutableStateOf("喪中") }
     var extra by remember { mutableStateOf("") }
     var fallback by remember { mutableIntStateOf(Nenga.defaultYear(today.year, today.monthValue)) }
     val extras = extra.split(Regex("[、,]")).map { it.trim() }.filter { it.isNotEmpty() }
-    val plan = remember(rows, fallback) { Book.fromRows(rows, fallback, "x", "y", emptyList()).mapValues { it.value.size } }
+    val plan = remember(rows, fallback) { Book.fromRows(rows, fallback, "y", emptyList()).mapValues { it.value.size } }
     val hasYears = rows.any { it.years.isNotEmpty() }
     val known = books.flatMap { it.allLabels }.distinct()
     Column(Modifier.fillMaxSize().background(c.grouped).statusBarsPadding().navigationBarsPadding()) {
         Row(Modifier.fillMaxWidth().padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
             TextButton(onClick = onDismiss) { Text("やめる") }
             Text("リストの読み込み", Modifier.weight(1f), textAlign = TextAlign.Center, color = c.label, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
-            TextButton(onClick = { onDone(name.trim(), mark.trim(), mourn.trim(), extras, fallback) }) { Text("読み込む", fontWeight = FontWeight.Bold) }
+            TextButton(onClick = { onDone(name.trim(), mourn.trim(), extras, fallback) }) { Text("読み込む", fontWeight = FontWeight.Bold) }
         }
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("${rows.size}人を読みました。全員を帳面に入れます（名前・住所・連名・会社も）。連絡先は変えません",
@@ -833,7 +849,7 @@ private fun ImportPane(rows: List<NengaRow>, books: List<Book>, c: Ios, onDismis
                 if (hasYears) "。年の列ごとに分け、どの年にも印のない人はいちばん新しい年に入れます" else "", color = c.label, fontSize = 14.sp)
             if (!hasYears) YearWheel(fallback, c) { fallback = it }
             OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth(), label = { Text("帳面の名前（同じ年・同じ名前の帳面があれば、そこに足す）") }, singleLine = true)
-            OutlinedTextField(mark, { mark = it }, Modifier.fillMaxWidth(), label = { Text("みんなに付けるラベル（送った・届いたもここに）") }, singleLine = true)
+            Text("リストで送った・届いた人には、帳面の「送った」「届いた」を付けます", color = c.sub, fontSize = 12.sp)
             OutlinedTextField(mourn, { mourn = it }, Modifier.fillMaxWidth(), label = { Text("リストで「喪中」の人に付けるラベル") }, singleLine = true)
             OutlinedTextField(extra, { extra = it }, Modifier.fillMaxWidth(), label = { Text("ほかに付けるラベル（家族・仕事 など。「、」で区切る）") }, singleLine = true)
             if (known.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -893,7 +909,7 @@ private fun AddLabelChip(book: Book, e: Book.Entry, c: Ios, onNew: () -> Unit, o
 @Composable
 private fun LabelNameDialog(title: String, initial: String, have: List<String>, c: Ios, onDismiss: () -> Unit, onDelete: (() -> Unit)?, onDone: (String) -> Unit) {
     var name by remember { mutableStateOf(initial) }
-    val common = have.ifEmpty { listOf("年賀状", "寒中見舞い", "喪中", "家族", "仕事") }
+    val common = have.ifEmpty { listOf("家族", "仕事", "喪中", "寒中見舞い") }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
@@ -1100,9 +1116,14 @@ private fun Section(title: String, c: Ios, content: @Composable ColumnScope.() -
 
 
 
-/** 見本（1枚ずつめくる）・ずれの直し・印刷・PDF */
+/**
+ * 見本：1枚ずつめくるか、一覧（小さな見本を並べる）で確かめる。押すとその人の宛名（名前・敬称・連名・住所など）を直せる。
+ * 下で文字の形（フォント）・ずれの直しを選び、印刷か PDF
+ */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
-private fun PreviewPane(list: List<Atena>, store: PrintStore, sender: Sender, title: String, c: Ios, markText: String, onMarkSent: () -> Unit, onBack: () -> Unit) {
+private fun PreviewPane(list: List<Atena>, store: PrintStore, sender: Sender, title: String, c: Ios, markText: String, onMarkSent: () -> Unit,
+                        page0: Int = 0, onEdit: ((Atena, Int) -> Unit)? = null, onBack: () -> Unit) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     BackHandler(onBack = onBack)
@@ -1110,6 +1131,7 @@ private fun PreviewPane(list: List<Atena>, store: PrintStore, sender: Sender, ti
     var oy by remember { mutableFloatStateOf(store.offsetY) }
     var font by remember { mutableStateOf(store.font) }
     var fonts by remember { mutableStateOf(Postcard.fonts(ctx)) }
+    var grid by rememberSaveable { mutableStateOf(false) }
     // フォントを足す（本人が持っている .ttf / .otf。アプリの中に写す）
     val addFont = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) scope.launch {
@@ -1127,36 +1149,75 @@ private fun PreviewPane(list: List<Atena>, store: PrintStore, sender: Sender, ti
             else { fonts = Postcard.fonts(ctx); font = id; store.font = id }
         }
     }
-    val pager = rememberPagerState { list.size }
+    val pager = rememberPagerState(initialPage = page0.coerceIn(0, (list.size - 1).coerceAtLeast(0))) { list.size }
     val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { uri ->
         if (uri != null) scope.launch {
             val ok = withContext(Dispatchers.IO) { runCatching { ctx.contentResolver.openOutputStream(uri)!!.use { PrintDoc.write(ctx, list, sender, ox, oy, it, font) } }.isSuccess }
             Toast.makeText(ctx, if (ok) "PDF を保存しました（${list.size}枚）" else "PDF を保存できませんでした", Toast.LENGTH_SHORT).show()
         }
     }
-    Column(Modifier.fillMaxSize().background(c.grouped).statusBarsPadding()) {
+    Column(Modifier.fillMaxSize().background(c.grouped).statusBarsPadding().navigationBarsPadding()) {
         Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
             TextButton(onClick = onBack) { Text("< 戻る") }
-            Text("見本 ${pager.currentPage + 1} / ${list.size}", Modifier.weight(1f), textAlign = TextAlign.Center, color = c.label, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
-            Spacer(Modifier.width(72.dp))
+            Text(if (grid) "見本の一覧（${list.size}枚）" else "見本 ${pager.currentPage + 1} / ${list.size}", Modifier.weight(1f), textAlign = TextAlign.Center,
+                color = c.label, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+            TextButton(onClick = { grid = !grid }) { Text(if (grid) "1枚ずつ" else "一覧") }
         }
-        HorizontalPager(pager, Modifier.weight(1f).fillMaxWidth()) { i ->
-            val a = list[i]
-            var bmp by remember(a, ox, oy, font) { mutableStateOf<android.graphics.Bitmap?>(null) }
-            LaunchedEffect(a, ox, oy, font) { bmp = withContext(Dispatchers.Default) { Postcard.preview(ctx, a, sender, 800, ox, oy, font) } }
-            Box(Modifier.fillMaxSize().padding(16.dp), contentAlignment = Alignment.Center) {
-                bmp?.let { Image(it.asImageBitmap(), "はがきの見本", Modifier.fillMaxHeight().aspectRatio(Postcard.W / Postcard.H).border(0.5.dp, c.line)) }
+        if (grid) {
+            // 一覧：押すと、その1枚を大きく出す
+            androidx.compose.foundation.lazy.grid.LazyVerticalGrid(androidx.compose.foundation.lazy.grid.GridCells.Fixed(3), Modifier.weight(1f).padding(horizontal = 8.dp)) {
+                items(list.size) { i ->
+                    val a = list[i]
+                    var bmp by remember(a, ox, oy, font) { mutableStateOf<android.graphics.Bitmap?>(null) }
+                    LaunchedEffect(a, ox, oy, font) { bmp = withContext(Dispatchers.Default) { Postcard.preview(ctx, a, sender, 260, ox, oy, font) } }
+                    Column(Modifier.padding(4.dp).clip(RoundedCornerShape(6.dp)).clickable { grid = false; scope.launch { pager.scrollToPage(i) } }.padding(4.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally) {
+                        Box(Modifier.fillMaxWidth().aspectRatio(Postcard.W / Postcard.H).background(Color.White).border(0.5.dp, c.line)) {
+                            bmp?.let { Image(it.asImageBitmap(), null, Modifier.fillMaxSize()) }
+                        }
+                        Text("${i + 1}. " + a.label, color = if (a.problems.isEmpty()) c.label else Color(0xFFFF9500), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+        } else {
+            HorizontalPager(pager, Modifier.weight(1f).fillMaxWidth()) { i ->
+                val a = list[i]
+                var bmp by remember(a, ox, oy, font) { mutableStateOf<android.graphics.Bitmap?>(null) }
+                LaunchedEffect(a, ox, oy, font) { bmp = withContext(Dispatchers.Default) { Postcard.preview(ctx, a, sender, 800, ox, oy, font) } }
+                Box(Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 8.dp), contentAlignment = Alignment.Center) {
+                    bmp?.let { Image(it.asImageBitmap(), "はがきの見本", Modifier.fillMaxHeight().aspectRatio(Postcard.W / Postcard.H).border(0.5.dp, c.line)
+                        .clickable(enabled = onEdit != null) { onEdit?.invoke(a, i) }) }
+                }
+            }
+            // この1枚の人と、宛名を直すボタン
+            list.getOrNull(pager.currentPage)?.let { a ->
+                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(a.label + " " + a.honorific, color = c.label, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        if (a.problems.isNotEmpty()) Text("⚠ " + a.problems.joinToString("・"), color = Color(0xFFFF9500), fontSize = 12.sp)
+                    }
+                    if (onEdit != null) OutlinedButton(onClick = { onEdit(a, pager.currentPage) }) { Text("この宛名を直す") }
+                }
             }
         }
-        // フォント
+        // 文字の形（フォント）：名前をそのフォントで見せる
+        Text("文字の形（フォント）", Modifier.padding(start = 16.dp, top = 8.dp), color = c.sub, fontSize = 13.sp)
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically) {
-            Text("フォント", color = c.label, fontSize = 15.sp)
-            fonts.forEach { (id, name) -> FilterChip(font == id, onClick = { font = id; store.font = id }, label = { Text(name, maxLines = 1) }) }
+            fonts.forEach { (id, name) ->
+                val family = remember(id) { runCatching { androidx.compose.ui.text.font.FontFamily(Postcard.typeface(ctx, id)) }.getOrNull() }
+                FilterChip(font == id, onClick = { font = id; store.font = id }, label = {
+                    Column {
+                        Text("見本 太郎 様", fontFamily = family, fontSize = 17.sp, maxLines = 1)
+                        Text(name, fontSize = 11.sp, color = c.sub, maxLines = 1)
+                    }
+                })
+            }
             AssistChip(onClick = { addFont.launch(arrayOf("font/*", "application/x-font-ttf", "application/x-font-otf", "application/vnd.ms-opentype", "application/octet-stream")) },
                 label = { Text("＋ 足す") })
         }
-        Text("赤い枠は見本だけで、印刷されません。ずれるときは試し刷りして直します", Modifier.padding(horizontal = 16.dp), color = c.sub, fontSize = 12.sp)
+        Text(if (onEdit != null) "名前・敬称・連名・住所を直すときは、見本を押すか「この宛名を直す」。赤い枠は見本だけで印刷されません"
+             else "赤い枠は見本だけで、印刷されません", Modifier.padding(horizontal = 16.dp, vertical = 4.dp), color = c.sub, fontSize = 12.sp)
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("ずれの直し", color = c.label, fontSize = 15.sp, modifier = Modifier.weight(1f))
             Nudge("←", c) { ox -= 0.5f; store.offsetX = ox }
@@ -1165,14 +1226,14 @@ private fun PreviewPane(list: List<Atena>, store: PrintStore, sender: Sender, ti
             Nudge("↓", c) { oy += 0.5f; store.offsetY = oy }
             Text("%+.1f, %+.1f mm".format(ox, oy), color = c.sub, fontSize = 12.sp, modifier = Modifier.padding(start = 6.dp))
         }
-        Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             OutlinedButton(onClick = { save.launch("宛名_$title.pdf") }, modifier = Modifier.weight(1f)) { Text("PDF で保存") }
             Button(onClick = { PrintDoc.print(ctx, list, sender, ox, oy, "宛名_$title", font) }, modifier = Modifier.weight(1f)) { Text("印刷する") }
         }
         // 刷り終わったら、この人たちに「送った」の記録を付ける
         var marked by remember { mutableStateOf(false) }
         TextButton(onClick = { onMarkSent(); marked = true; Toast.makeText(ctx, "${list.size}人に「送った」を付けました", Toast.LENGTH_SHORT).show() },
-            enabled = !marked, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 8.dp)) {
+            enabled = !marked, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
             Text(if (marked) "「送った」を付けました" else markText)
         }
     }
@@ -1182,4 +1243,12 @@ private fun PreviewPane(list: List<Atena>, store: PrintStore, sender: Sender, ti
 private fun Nudge(t: String, c: Ios, onClick: () -> Unit) {
     Text(t, Modifier.padding(horizontal = 2.dp).size(36.dp).clip(CircleShape).background(c.card).clickable(onClick = onClick).wrapContentSize(),
         color = c.blue, fontSize = 17.sp)
+}
+
+/** 送った・届いたの小さな印（付いていれば色つき。押すと切り替え） */
+@Composable
+private fun Mark(text: String, on: Boolean, color: Color, c: Ios, onClick: () -> Unit) {
+    Text((if (on) "✓ " else "") + text, Modifier.clip(RoundedCornerShape(6.dp)).background(if (on) color else Color.Transparent)
+        .then(if (on) Modifier else Modifier.border(1.dp, c.line, RoundedCornerShape(6.dp))).clickable(onClick = onClick)
+        .padding(horizontal = 8.dp, vertical = 3.dp), color = if (on) Color.White else c.sub, fontSize = 13.sp)
 }

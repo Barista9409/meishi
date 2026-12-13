@@ -1033,7 +1033,9 @@ fun ContactDetailScreen(id: Long, onBack: () -> Unit, onOpenCard: (String) -> Un
                             val m = listOfNotNull("送った".takeIf { l in e.sent }, "届いた".takeIf { l in e.got })
                             if (m.isEmpty()) l else "$l（${m.joinToString("・")}）"
                         }
-                        Text(b.title + "：" + labels.joinToString("・").ifEmpty { "ラベルなし" }, color = c.label, fontSize = 16.sp)
+                        val own = listOfNotNull("送った".takeIf { "" in e.sent }, "届いた".takeIf { "" in e.got })
+                        Text(b.title + (if (own.isNotEmpty()) "（${own.joinToString("・")}）" else "") + if (labels.isNotEmpty()) "：" + labels.joinToString("・") else "",
+                            color = c.label, fontSize = 16.sp)
                         if (e.address.isNotEmpty()) Text("帳面の住所：" + (listOfNotNull(e.postal.takeIf { it.isNotBlank() }?.let { "〒$it" }) + e.address).joinToString(" "), color = c.sub, fontSize = 13.sp)
                     }
                 }
