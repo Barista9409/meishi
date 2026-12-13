@@ -204,6 +204,10 @@ class SyncEngine(private val context: Context) {
             io.github.barista9409.meishi.contacts.ContactsRepoSync(context).round(gh, tree, changes, progress) else null
         r.contacts = contacts?.first
         if (contacts?.first?.more == true) r.more = true
+        // 選んだアカウントどうしで連絡先の中身をそろえる（家と仕事の Google アカウントなど）
+        val mirror = if (contacts != null) runCatching { io.github.barista9409.meishi.contacts.ContactsMirror(context).round(gh, tree, changes, progress) }
+            .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }.getOrNull() else null
+        if (mirror?.first?.more == true) r.more = true
 
         // 宛名印刷の帳面
         val books = runCatching { BookSync(context).round(gh, tree, changes) }.getOrNull()
@@ -216,12 +220,14 @@ class SyncEngine(private val context: Context) {
             val c = r.contacts
             val msg = "アプリから同期（送った名刺 ${r.pushed}・消した名刺 ${r.deletedRemote}" + (if (shrunk > 0) "・縮めた画像 $shrunk" else "") +
                 (if (c != null && c.pushed + c.deletedRemote > 0) "・送った連絡先 ${c.pushed}・消した連絡先 ${c.deletedRemote}" else "") +
+                (if (mirror != null && mirror.first.written > 0) "・そろえた連絡先 ${mirror.first.written}" else "") +
                 (if (books != null && books.first.pushed > 0) "・送った帳面 ${books.first.pushed}" else "") +
                 (if (c != null && c.vanishedHeld > 0) "・端末から消えた連絡先 ${c.vanishedHeld}（確かめ待ちなので GitHub には残す）" else "") + "）" +
                 // 消した連絡先は名前を残す（GitHub の履歴から探して戻せるように）
-                (if (c != null && c.deletedNames.isNotEmpty()) "\n\n消した連絡先：" + c.deletedNames.joinToString("、") else "")
+                ((c?.deletedNames.orEmpty() + mirror?.first?.deletedNames.orEmpty()).let { n -> if (n.isNotEmpty()) "\n\n消した連絡先：" + n.joinToString("、") else "" })
             gh.commit(head, changes, msg)
             contacts?.second?.invoke()
+            mirror?.second?.invoke()
             books?.second?.invoke()
             afterCommit.forEach { (k, v) -> if (v == null) state.remove(k) else state[k] = v }
             saveState(state)
@@ -229,6 +235,7 @@ class SyncEngine(private val context: Context) {
             afterCommit.forEach { (k, v) -> if (v == null) state.remove(k) else state[k] = v }
             saveState(state)
             contacts?.second?.invoke()
+            mirror?.second?.invoke()
             books?.second?.invoke()
         }
         r

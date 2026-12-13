@@ -45,5 +45,13 @@ class SyncSettings(context: Context) {
         p.edit { putStringSet("accounts_off", off); putStringSet("accounts_on", yes) }
     }
 
+    /**
+     * 中身をそろえるアカウント（GitHub のフォルダ名）。2つ以上選ぶと、同じ連絡先を全部に入れて、いつも同じ内容にする
+     * （家の Google アカウントと仕事の Google アカウントなど）
+     */
+    var mirrorAccounts: Set<String>
+        get() = p.getStringSet("mirror_accounts", emptySet())!!.toSet()
+        set(v) = p.edit { putStringSet("mirror_accounts", v) }
+
     val configured: Boolean get() = repo.contains('/') && token.isNotEmpty()
 }
