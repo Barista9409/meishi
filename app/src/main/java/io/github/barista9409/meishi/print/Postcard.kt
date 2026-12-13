@@ -154,13 +154,23 @@ object Postcard {
         // 差出人（左下）
         if (s.show && (s.family.isNotBlank() || s.address.any { it.isNotBlank() })) {
             Atena.digits(s.postal).take(7).forEachIndexed { i, ch -> centered(canvas, ch.toString(), FROM_BOX_X[i] + FROM_BOX_W / 2, FROM_BOX_Y + FROM_BOX_H / 2, 4f, ink) }
-            val me = listOf(s.family to s.given) + s.joint.map { "" to it }
+            val me = listOf(s.family to s.given) + s.joint.map { "" to it.trim() }
             val sFam = s.family.length; val sGiv = me.maxOf { it.second.length }
             val sBottom = FROM_BOX_Y - 4f
-            val fz = minOf(7f, 52f / maxOf(sFam + sGiv, 1))   // 全体で2番目に大きく
+            val sl = s.address.map { Atena.vertical(it) }.filter { it.isNotBlank() }
+            // 差出人の場所：差出人の郵便番号の枠の左端から右端まで。名前の列（連名は人数分）と住所の列をこの幅に収める
+            val areaL = FROM_BOX_X[0]; val areaR = FROM_BOX_X[6] + FROM_BOX_W
+            val cols = (me.size - 1) * 1.25f + 1f                     // 名前の列の幅（字の大きさの何倍か）
+            fun addrW(az: Float) = sl.size * (az + 0.8f) + if (sl.isEmpty()) 0f else 1.5f
+            var az = 3.8f
+            fun fit(az: Float) = minOf(7f, 52f / maxOf(sFam + sGiv, 1), (areaR - areaL - addrW(az)) / cols)   // 全体で2番目に大きく
+            var fz = fit(az)
+            if (fz < 3.6f) { az = 3.2f; fz = fit(az) }                 // 連名が多いときは住所も少し小さく
+            fz = fz.coerceAtLeast(2.6f)
             val sGap = fz * 1.25f
-            // いちばん左の名前の中心を郵便番号の2桁目と3桁目の間に（左端が切手の左端あたり）。連名は右へ
-            val leftX = FROM_BOX_X[2]
+            // いちばん左の名前の中心は郵便番号の2桁目と3桁目の間に（左端が切手の左端あたり）。連名は右へ。入らなければ左へ寄せる
+            val namesW = fz * cols
+            val leftX = minOf(FROM_BOX_X[2], areaR - addrW(az) - namesW + fz / 2).coerceAtLeast(areaL + fz / 2)
             val sTop = sBottom - (sFam + sGiv) * fz
             me.forEachIndexed { i, (fam, giv) ->
                 val x = leftX + (me.size - 1 - i) * sGap
@@ -168,9 +178,7 @@ object Postcard {
                 giv.forEachIndexed { k, ch -> vertical(canvas, ch.toString(), x, sTop + (sFam + k) * fz, fz, fz, ink) }
             }
             // 住所：名前の右に、名前より1字ほど上から。差出人の郵便番号の枠の右端より出ない
-            val sl = s.address.map { Atena.vertical(it) }.filter { it.isNotBlank() }
-            val az = 3.8f
-            val right = FROM_BOX_X[6] + FROM_BOX_W
+            val right = areaR
             val nameRight = leftX + (me.size - 1) * sGap + fz / 2
             sl.forEachIndexed { i, line ->
                 val sz = if (i == 0) az else az * 0.9f
