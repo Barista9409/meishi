@@ -145,11 +145,12 @@ class ContactsReader(private val context: Context) {
                 Email.CONTENT_ITEM_TYPE -> s(Email.ADDRESS).takeIf { it.isNotBlank() }?.let { e ->
                     if (emails.none { it.value.equals(e, true) }) emails += Item("email", e, Email.getTypeLabel(res, i(Email.TYPE), s(Email.LABEL)).toString())
                 }
-                StructuredPostal.CONTENT_ITEM_TYPE -> s(StructuredPostal.FORMATTED_ADDRESS).takeIf { it.isNotBlank() }?.let {
+                // 同じ人がアカウントごとにいると（中身をそろえるアカウントなど）、同じ住所が2回来るので1つにする
+                StructuredPostal.CONTENT_ITEM_TYPE -> s(StructuredPostal.FORMATTED_ADDRESS).takeIf { it.isNotBlank() && addresses.none { a -> sameText(a.value, it) } }?.let {
                     addresses += Item("address", it, StructuredPostal.getTypeLabel(res, i(StructuredPostal.TYPE), s(StructuredPostal.LABEL)).toString())
                 }
                 Website.CONTENT_ITEM_TYPE -> s(Website.URL).takeIf { it.isNotBlank() }?.let { if (it !in websites) websites += it }
-                Event.CONTENT_ITEM_TYPE -> s(Event.START_DATE).takeIf { it.isNotBlank() }?.let {
+                Event.CONTENT_ITEM_TYPE -> s(Event.START_DATE).takeIf { it.isNotBlank() && events.none { e -> e.value == it } }?.let {
                     events += Item("event", it, if (i(Event.TYPE) == Event.TYPE_BIRTHDAY) "誕生日" else Event.getTypeLabel(res, i(Event.TYPE), s(Event.LABEL)).toString())
                 }
                 StructuredName.CONTENT_ITEM_TYPE -> if (kana.isEmpty()) kana = listOf(s(StructuredName.PHONETIC_FAMILY_NAME), s(StructuredName.PHONETIC_GIVEN_NAME)).filter { it.isNotBlank() }.joinToString(" ")
@@ -186,6 +187,12 @@ class ContactsReader(private val context: Context) {
             "viber" in type -> "Viber"
             "exchange" in type || "eas" == type.substringAfterLast('.') -> "Exchange"
             else -> null
+        }
+
+        /** 空白・改行・句読点と全角半角の違いを除いて同じ文か（同じ住所を2回出さないため） */
+        internal fun sameText(a: String, b: String): Boolean {
+            fun k(v: String) = java.text.Normalizer.normalize(v, java.text.Normalizer.Form.NFKC).lowercase().filter { it.isLetterOrDigit() }
+            return k(a) == k(b)
         }
 
         private val MARK = Regex("""\[meishi:([^\]\s]+)]""")

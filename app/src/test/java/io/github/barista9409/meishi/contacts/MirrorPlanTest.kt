@@ -119,3 +119,10 @@ class MirrorPlanTest {
         assertEquals(2, m.updatedAt)
     }
 }
+
+class SameAddressTest {
+    @Test fun sameAddressIgnoresSpacesAndWidth() {
+        org.junit.Assert.assertTrue(ContactsReader.sameText("石川県見本市見本町1-2-3\n", "石川県見本市見本町１－２－３"))
+        org.junit.Assert.assertFalse(ContactsReader.sameText("見本町1-2-3", "見本町1-2-4"))
+    }
+}
