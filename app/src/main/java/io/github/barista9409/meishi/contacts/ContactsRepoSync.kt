@@ -112,17 +112,33 @@ class ContactsRepoSync(private val context: Context) {
 
         // GitHub のファイル（contacts/<フォルダ>/<id>.json）
         val remote = mutableMapOf<String, ContactsPlan.Rem>()
+        val dropped = mutableSetOf<String>()
         for ((path, sha) in tree) {
             if (!path.startsWith(DIR) || !path.endsWith(".json")) continue
             val parts = path.removePrefix(DIR).split('/')
             if (parts.size != 2) continue
-            // オフにしたアカウントのファイルは GitHub から消す（端末の連絡先はそのまま）
-            if (parts[0] in offFolders) { changes += GitHub.Change(path, delete = true); r.deletedRemote++; state.remove(parts[1].removeSuffix(".json")); continue }
+            // オフにしたアカウントと、まったく扱わない種類（Google Meet。前の版で送ったもの）のファイルは GitHub から消す（端末の連絡先はそのまま）。
+            // 扱わない種類は端末から読まないので、消えた連絡先として確かめ待ちにしない
+            if (parts[0] in offFolders || ContactsReader.isExcluded(parts[0])) {
+                val id = parts[1].removeSuffix(".json")
+                changes += GitHub.Change(path, delete = true); r.deletedRemote++; state.remove(id); dropped += id
+                continue
+            }
             val id = parts[1].removeSuffix(".json")
             val known = state[id]
             // 同じ id が2つのフォルダにあるとき（移さずに写した）は、前回のフォルダのほうを使う
             if (id in remote && known?.folder != parts[0]) { r.skipped++; continue }
             remote[id] = ContactsPlan.Rem(sha, parts[0])
+        }
+
+        // 確かめ待ちに残っている、扱わなくなった連絡先は外す（前の版で Meet の連絡先が「端末から消えた」になっていた）
+        if (dropped.isNotEmpty()) {
+            val held = vanishedPending()
+            val left = held.filter { it.first !in dropped }
+            if (left.size != held.size) {
+                saveVanished(left)
+                if (left.isEmpty()) NotificationManagerCompat.from(context).cancel(NOTIFY_VANISHED)
+            }
         }
 
         val ids = (devs.keys + remote.keys + state.keys).toSortedSet()
