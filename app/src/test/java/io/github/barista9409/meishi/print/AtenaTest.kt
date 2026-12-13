@@ -30,6 +30,11 @@ class AtenaTest {
         assertEquals(listOf("見本区見本町1-2-3", "サンプル ハイツ 101", "2行目"), Atena.printLines(listOf("見本区 見本町1-2-3 サンプル ハイツ 101", "2行目")))
         assertEquals(listOf("見本町1丁目2番3号", "株式会社サンプル"), Atena.printLines(listOf("見本町1丁目 2番 3号 株式会社サンプル")))
         assertEquals(listOf("見本市見本町四丁目一四ー一六"), Atena.printLines(listOf("見本市見本町　四　丁目　一四ー一六")))
+        // 空白がなくても、番地のすぐあとのカタカナ・建物名は次の行に
+        assertEquals(listOf("見本県見本市二番町3-5-2", "サンプルマンション見本二番町507号"), Atena.printLines(listOf("見本県見本市二番町3-5-2サンプルマンション見本二番町507号")))
+        assertEquals(listOf("見本市見本町1丁目2番3号", "見本荘201"), Atena.printLines(listOf("見本市見本町1丁目2番3号見本荘201")))
+        assertEquals(listOf("見本市中央区北1条西2丁目"), Atena.printLines(listOf("見本市中央区北1条西2丁目")))
+        assertEquals(listOf("見本町123番地の4"), Atena.printLines(listOf("見本町123番地の4")))
     }
 
     @Test fun problems() {

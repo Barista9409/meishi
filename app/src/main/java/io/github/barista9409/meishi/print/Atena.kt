@@ -135,8 +135,36 @@ data class Atena(
         private const val NUM = "0123456789０１２３４５６７８９〇一二三四五六七八九十"
         private const val DASH = "-－‐−ー―–—"
 
-        /** 番地までと、そのあと（空白のあとの建物名など。なければ null） */
+        /** 番地までと、そのあと（建物名など。なければ null） */
         private fun cut(line: String): Pair<String, String?> {
+            val (h, r) = cutAtSpace(line)
+            if (r != null) return h to r
+            return cutAtBuilding(h)
+        }
+
+        private const val ARABIC = "0123456789０１２３４５６７８９"
+        /** 建物名・屋号らしい言葉 */
+        private val BUILDING = Regex("ビル|マンション|ハイツ|コーポ|アパート|レジデンス|ハウス|メゾン|ヴィラ|タワー|プラザ|パレス|ガーデン|テラス|荘|寮|棟|館|工房|会社|事務所|団地|住宅|号室|階|病院|学校|センター")
+        private val NUMBER_RUN = Regex("[0-9０-９]+(?:(?:丁目|番地|番|号|の|[-－‐−ー―–—])[0-9０-９]+)*(?:丁目|番地|番|号)?")
+
+        /**
+         * 空白のない住所（「見本町3-5-2サンプルマンション見本507号」）で、番地（算用数字のかたまり）のすぐあとに
+         * カタカナか建物名らしい言葉が続くなら、そこから次の行へ。「北1条西2丁目」のような番地の続きは分けない
+         */
+        private fun cutAtBuilding(line: String): Pair<String, String?> {
+            for (m in NUMBER_RUN.findAll(line)) {
+                val rest = line.substring(m.range.last + 1)
+                if (rest.isEmpty()) break
+                val c = rest[0]
+                val kata = c in 'ァ'..'ヺ' && c != 'ー'
+                if (kata || BUILDING.containsMatchIn(rest) && rest[0] !in ARABIC && !rest.startsWith("条") && !rest.startsWith("線"))
+                    return line.substring(0, m.range.last + 1) to rest
+            }
+            return line to null
+        }
+
+        /** 空白のあとの建物名など */
+        private fun cutAtSpace(line: String): Pair<String, String?> {
             val tokens = line.split(Regex("[ 　]+")).filter { it.isNotEmpty() }
             if (tokens.size < 2) return line to null
             val head = StringBuilder(tokens[0])

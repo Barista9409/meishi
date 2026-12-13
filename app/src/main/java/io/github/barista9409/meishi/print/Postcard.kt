@@ -101,10 +101,13 @@ object Postcard {
         // 住所は7桁目の枠を中心に宛名より小さく。2行目は半字下げて、さらに小さく。
         // 差出人は名前の中心を差出人の郵便番号の2桁目と3桁目の間に、左端を切手の左端にそろえ（左に寄せる）、全体で2番目に大きく。
         // 住所は名前の右に、1字ほど上から（斜めに）、差出人の郵便番号の枠の右端より出ないように
-        val lines = Atena.printLines(a.address).map { Atena.vertical(it) }.filter { it.isNotBlank() }
         val addrSize = 5.4f
         val addrTop = TO_BOX_Y + TO_BOX_H + 4f
         val addrBottom = 120f
+        // 字を小さくしすぎない：1行目は 4.4mm、2行目からは 3.8mm より小さくなるなら、区切りのよいところで折り返す
+        val lines = Atena.printLines(a.address).map { Atena.vertical(it) }.filter { it.isNotBlank() }.let { ls ->
+            ls.flatMapIndexed { i, l -> wrap(l, ((addrBottom - addrTop - if (i == 0) 0f else addrSize) / (if (i == 0) 4.4f else 3.8f)).toInt()) }
+        }
         val addrX = TO_BOX_X[6] + TO_BOX_W / 2
         lines.forEachIndexed { i, line ->
             if (i == 0) vertical(canvas, line, addrX, addrTop, addrBottom - addrTop, addrSize, ink)
@@ -116,6 +119,7 @@ object Postcard {
         }
         // 会社・部署（住所の左に、住所より小さく）
         val org = (if (a.showOrg) listOf(a.company, a.department) else emptyList()).filter { it.isNotBlank() }.map { Atena.vertical(it) }
+            .flatMap { wrap(it, (60f / 3.6f).toInt()) }   // 3.6mm より小さくしない
         val orgX0 = addrX - lines.size.coerceAtLeast(1) * (addrSize + 1.2f) - 1f
         org.forEachIndexed { i, t -> vertical(canvas, t, orgX0 - i * 5.4f, addrTop + addrSize * 1.5f, 60f, 4.4f, ink) }
 
@@ -136,7 +140,7 @@ object Postcard {
         val right = addrLeft - 2.5f
         val left = if (s.show && (s.family.isNotBlank() || s.address.any { it.isNotBlank() })) FROM_BOX_X[6] + FROM_BOX_W + 2.5f else 8f
         val stepMax = (bottom - top) / maxOf(slots, 1)
-        val nameSize = minOf(if (n == 1) 12.5f else 11f, (right - left) / ((n - 1) * 1.3f + 1f), stepMax * 0.9f)
+        val nameSize = minOf(if (n == 1) 12.5f else 11f, (right - left) / ((n - 1) * 1.3f + 1f), stepMax * 0.9f).coerceAtLeast(5f)   // 5mm より小さくしない
         val honSize = minOf(stepMax * 0.98f, nameSize * 1.1f)   // 「様」をいちばん大きく
         val step = minOf(stepMax, nameSize * 1.4f)
         val blockTop = top + (bottom - top - step * slots) * 0.35f
@@ -158,6 +162,7 @@ object Postcard {
             val sFam = s.family.length; val sGiv = me.maxOf { it.second.length }
             val sBottom = FROM_BOX_Y - 4f
             val sl = Atena.printLines(s.address).map { Atena.vertical(it) }.filter { it.isNotBlank() }
+                .flatMap { wrap(it, ((sBottom - 60f) / 3.0f).toInt()) }   // 3mm より小さくしない
             // 差出人の場所：差出人の郵便番号の枠の左端から右端まで。名前の列（連名は人数分）と住所の列をこの幅に収める
             val areaL = FROM_BOX_X[0]; val areaR = FROM_BOX_X[6] + FROM_BOX_W
             val cols = (me.size - 1) * 1.25f + 1f                     // 名前の列の幅（字の大きさの何倍か）
@@ -166,7 +171,7 @@ object Postcard {
             fun fit(az: Float) = minOf(7f, 52f / maxOf(sFam + sGiv, 1), (areaR - areaL - addrW(az)) / cols)   // 全体で2番目に大きく
             var fz = fit(az)
             if (fz < 3.6f) { az = 3.2f; fz = fit(az) }                 // 連名が多いときは住所も少し小さく
-            fz = fz.coerceAtLeast(2.6f)
+            fz = fz.coerceAtLeast(3f)   // 3mm より小さくしない
             val sGap = fz * 1.25f
             // いちばん左の名前の中心は郵便番号の2桁目と3桁目の間に（左端が切手の左端あたり）。連名は右へ。入らなければ左へ寄せる
             val namesW = fz * cols
@@ -189,6 +194,19 @@ object Postcard {
             }
         }
         canvas.restore()
+    }
+
+    /**
+     * 縦書きの1行が max 字を超えるなら折り返す。区切りは市・区・郡・町・村・丁目・番地・号のあとか、算用数字・漢数字の番地の前を選ぶ
+     */
+    internal fun wrap(line: String, max: Int): List<String> {
+        if (max < 4 || line.length <= max) return listOf(line)
+        val head = line.substring(0, max + 1)
+        val good = (max downTo max / 2).firstOrNull { k ->
+            val prev = head[k - 1]; val next = line[k]
+            prev in "都道府県市区郡町村目地号" || (prev !in "〇一二三四五六七八九十―" && next in "〇一二三四五六七八九十") || prev == ' ' 
+        } ?: max
+        return listOf(line.substring(0, good).trim()) + wrap(line.substring(good).trim(), max)
     }
 
     /** 1文字を (cx, cy) のまん中に */
