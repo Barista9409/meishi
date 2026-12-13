@@ -24,6 +24,12 @@ class AtenaTest {
     @Test fun splitsBuilding() {
         assertEquals(listOf("東京都見本区見本町1-2-3", "サンプルハイツ101"), Atena.splitAddress("〒100-0001 東京都見本区見本町1-2-3 サンプルハイツ101"))
         assertEquals(listOf("東京都見本区見本町1-2-3"), Atena.splitAddress("東京都見本区見本町1-2-3"))
+        // 番地の中の空白は詰め、番地のあとの屋号・建物名は次の行に
+        assertEquals(listOf("見本市見本町4丁目14-16"), Atena.printLines(listOf("見本市見本町　4　丁目　14-16")))
+        assertEquals(listOf("見本県見本市五条6丁目4-1", "サンプル工房"), Atena.printLines(listOf("見本県見本市五条6丁目4-1　サンプル工房")))
+        assertEquals(listOf("見本区見本町1-2-3", "サンプル ハイツ 101", "2行目"), Atena.printLines(listOf("見本区 見本町1-2-3 サンプル ハイツ 101", "2行目")))
+        assertEquals(listOf("見本町1丁目2番3号", "株式会社サンプル"), Atena.printLines(listOf("見本町1丁目 2番 3号 株式会社サンプル")))
+        assertEquals(listOf("見本市見本町四丁目一四ー一六"), Atena.printLines(listOf("見本市見本町　四　丁目　一四ー一六")))
     }
 
     @Test fun problems() {

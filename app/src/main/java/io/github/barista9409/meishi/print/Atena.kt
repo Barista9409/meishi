@@ -117,13 +117,38 @@ data class Atena(
         }.replace(Regex("[ 　]+"), " ").trim()
 
         /**
-         * 住所を2行に分ける。空白のあと（建物名など）を2行目に。都道府県・郵便番号の「〒」は消さない
+         * 住所を2行に分ける。番地までを1行目に（中の空白は詰める）、そのあとの建物名・屋号などを2行目に。郵便番号は消す
          */
         fun splitAddress(s: String): List<String> {
             val t = s.replace(Regex("^〒?\\s*\\d{3}-?\\d{4}\\s*"), "").replace('\n', ' ').trim()
             if (t.isEmpty()) return emptyList()
-            val parts = t.split(Regex("[ 　]+"), limit = 2)
-            return if (parts.size == 2 && parts[0].any { it.isDigit() || it in "０１２３４５６７８９" }) listOf(parts[0], parts[1]) else listOf(t)
+            val (head, rest) = cut(t)
+            return listOfNotNull(head, rest)
+        }
+
+        /**
+         * 宛名に書く住所の行：1行ずつ、番地の中の空白（「涌波 4 丁目 14-16」）を詰め、
+         * 番地のあとに空白をはさんで続く建物名・屋号（「4-1 サンプル工房」）は次の行へ
+         */
+        fun printLines(address: List<String>): List<String> = address.flatMap { l -> cut(l.trim()).let { (h, r) -> listOfNotNull(h.takeIf { it.isNotBlank() }, r) } }
+
+        private const val NUM = "0123456789０１２３４５６７８９〇一二三四五六七八九十"
+        private const val DASH = "-－‐−ー―–—"
+
+        /** 番地までと、そのあと（空白のあとの建物名など。なければ null） */
+        private fun cut(line: String): Pair<String, String?> {
+            val tokens = line.split(Regex("[ 　]+")).filter { it.isNotEmpty() }
+            if (tokens.size < 2) return line to null
+            val head = StringBuilder(tokens[0])
+            for (i in 1 until tokens.size) {
+                val t = tokens[i]
+                val done = head.last() in NUM || head.endsWith("番地") || head.endsWith("号") || head.endsWith("番")
+                // 番地まで書き終わっていて、次が数字・丁目・番・号・「の」・ハイフンで始まらないなら、そこからは建物名など
+                val goesOn = t[0] in NUM || t[0] in DASH || t.startsWith("丁目") || t.startsWith("番") || t.startsWith("号") || t.startsWith("の")
+                if (done && !goesOn && head.any { it in NUM }) return head.toString() to tokens.drop(i).joinToString(" ")
+                head.append(t)
+            }
+            return head.toString() to null
         }
 
         /**

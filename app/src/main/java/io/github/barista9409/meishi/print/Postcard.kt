@@ -101,7 +101,7 @@ object Postcard {
         // 住所は7桁目の枠を中心に宛名より小さく。2行目は半字下げて、さらに小さく。
         // 差出人は名前の中心を差出人の郵便番号の2桁目と3桁目の間に、左端を切手の左端にそろえ（左に寄せる）、全体で2番目に大きく。
         // 住所は名前の右に、1字ほど上から（斜めに）、差出人の郵便番号の枠の右端より出ないように
-        val lines = a.address.map { Atena.vertical(it) }.filter { it.isNotBlank() }
+        val lines = Atena.printLines(a.address).map { Atena.vertical(it) }.filter { it.isNotBlank() }
         val addrSize = 5.4f
         val addrTop = TO_BOX_Y + TO_BOX_H + 4f
         val addrBottom = 120f
@@ -157,7 +157,7 @@ object Postcard {
             val me = listOf(s.family to s.given) + s.joint.map { "" to it.trim() }
             val sFam = s.family.length; val sGiv = me.maxOf { it.second.length }
             val sBottom = FROM_BOX_Y - 4f
-            val sl = s.address.map { Atena.vertical(it) }.filter { it.isNotBlank() }
+            val sl = Atena.printLines(s.address).map { Atena.vertical(it) }.filter { it.isNotBlank() }
             // 差出人の場所：差出人の郵便番号の枠の左端から右端まで。名前の列（連名は人数分）と住所の列をこの幅に収める
             val areaL = FROM_BOX_X[0]; val areaR = FROM_BOX_X[6] + FROM_BOX_W
             val cols = (me.size - 1) * 1.25f + 1f                     // 名前の列の幅（字の大きさの何倍か）
