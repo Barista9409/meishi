@@ -225,6 +225,7 @@ class SyncEngine(private val context: Context) {
                 (if (mirror != null && mirror.first.written > 0) "・そろえた連絡先 ${mirror.first.written}" else "") +
                 (if (books != null && books.first.pushed > 0) "・送った帳面 ${books.first.pushed}" else "") +
                 (if (c != null && c.googleLabelsDeleted > 0) "・消した Google のラベル ${c.googleLabelsDeleted}（連絡先は残す）" else "") +
+                (if (c != null && c.reverted > 0) "・古い中身に巻き戻ったので GitHub の中身に戻した連絡先 ${c.reverted}" else "") +
                 (if (c != null && c.editsHeld > 0) "・端末でまとめて変わった連絡先 ${c.editsHeld}（確かめ待ちなので送らない）" else "") +
                 (if (c != null && c.vanishedHeld > 0) "・端末から消えた連絡先 ${c.vanishedHeld}（確かめ待ちなので GitHub には残す）" else "") + "）" +
                 // 消した連絡先は名前を残す（GitHub の履歴から探して戻せるように）

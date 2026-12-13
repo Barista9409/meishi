@@ -39,6 +39,8 @@ class ContactsRepoSync(private val context: Context) {
         val deletedNames: MutableList<String> = mutableListOf(),
         /** 端末から消えたが、たくさんなので GitHub には残して確かめ待ちにした数 */
         var vanishedHeld: Int = 0,
+        /** 端末が古い中身に巻き戻ったので、GitHub の中身で直した数 */
+        var reverted: Int = 0,
         /** 端末側でまとめて変わったので、送らずに確かめ待ちにした数 */
         var editsHeld: Int = 0,
         /** 消した Google のラベルの数（アカウントごと） */
@@ -111,6 +113,7 @@ class ContactsRepoSync(private val context: Context) {
         val accounts = all.filterValues { settings.accountOn(it.folder, it.isApp) }
         val offFolders = all.keys - accounts.keys
         val state = loadState()
+        val removed = Removed(File(context.filesDir, "sync/contacts-removed.json"))
         val firstRun = !prefs.getBoolean(STARTED, false)
         val after = mutableMapOf<String, ContactsPlan.Known?>()
 
@@ -212,6 +215,10 @@ class ContactsRepoSync(private val context: Context) {
             val d = devs[id]!!
             val rem = remote[id]!!
             val data = fetched[id]?.copy(cardUid = null) ?: return
+            // GitHub からの直しで端末から消える中身を覚えておく（あとで端末がそこへ戻ったら巻き戻りとわかるように）
+            (ContactsPlan.tokens(d.data) - ContactsPlan.tokens(data)).takeIf { it.isNotEmpty() }?.let { gone ->
+                removed.add(id, gone); removed.add(MirrorPlan.nameKey(data), gone)
+            }
             val acc = accounts[rem.folder]
             if (acc == null) { r.skipped++; return }
             if (rem.folder == d.dev.folder) {
@@ -229,11 +236,27 @@ class ContactsRepoSync(private val context: Context) {
             }
         }
 
+        // 巻き戻り：端末の変化が、前に GitHub からの直しで消えた中身へ戻っただけなら（Google の同期で古い中身に戻った など）、
+        // GitHub へは送らず、GitHub の中身で端末を直す（端末の中身は「最近の変更」に残り、30日は戻せる）
+        val reverts = mutableSetOf<String>()
+        for (id in ids) {
+            val a = actions[id]
+            if (state[id] == null || remote[id] == null || devs[id] == null) continue
+            if (a != ContactsPlan.Action.PUSH && !(a == ContactsPlan.Action.BOTH && fetched[id]?.let { it.updatedAt <= devs[id]!!.data.updatedAt } == true)) continue
+            if (devs[id]!!.dev.readOnly) continue
+            val keys = removed.get(id)
+            if (keys.isEmpty() && removed.isEmpty()) continue
+            val rd = fetched[id] ?: runCatching { ContactData.fromJson(JSONObject(gh.blob(remote[id]!!.sha).toString(Charsets.UTF_8)), id) }.getOrNull() ?: continue
+            if (ContactsPlan.isRevert(devs[id]!!.data, rd, keys + removed.get(MirrorPlan.nameKey(rd)))) { fetched[id] = rd; reverts += id }
+        }
+        r.reverted = reverts.size
+
         // 端末側だけで、一度にたくさんの連絡先の中身が大きく変わったとき（Google の同期で古い中身に戻った など）は、
         // GitHub へ送らずに止めて本人に選んでもらう（AI が整理した中身を、知らないうちに上書きしないため）
         val editsOk = prefs.getStringSet(EDITS_OK, emptySet())!!
         val hold: Set<String> = run {
             val cand = ids.filter { id ->
+                if (id in reverts) return@filter false
                 val a = actions[id]
                 state[id] != null && remote[id] != null && id !in editsOk && (a == ContactsPlan.Action.PUSH ||
                     (a == ContactsPlan.Action.BOTH && fetched[id]?.let { it.updatedAt <= devs[id]!!.data.updatedAt } == true))
@@ -258,6 +281,7 @@ class ContactsRepoSync(private val context: Context) {
 
         for (id in ids) {
             if (id in hold) continue
+            if (id in reverts) { try { pull(id) } catch (e: Exception) { if (e is kotlinx.coroutines.CancellationException) throw e; r.skipped++ }; continue }
             val known = state[id]
             try { when (actions[id]!!) {
                 ContactsPlan.Action.NONE -> { val d = devs[id]!!; state[id] = ContactsPlan.Known(d.raw.rawId, d.dev.key, remote[id]!!.sha, remote[id]!!.folder) }
@@ -359,6 +383,7 @@ class ContactsRepoSync(private val context: Context) {
         }
         log.add(logs)
         saveState(state)
+        removed.save()
         return r to {
             val s = loadState()
             after.forEach { (k, v) -> if (v == null) s.remove(k) else s[k] = v }
@@ -469,6 +494,40 @@ class ContactsRepoSync(private val context: Context) {
         saveState(s)
         savePending(emptyList())
         NotificationManagerCompat.from(context).cancel(NOTIFY_ID)
+    }
+
+    /** GitHub からの直しで端末から消えた中身の印（人の id と名前ごと。30日で忘れる） */
+    private class Removed(private val file: File) {
+        private val map = mutableMapOf<String, MutableMap<String, Long>>()
+        private var dirty = false
+        init {
+            runCatching {
+                val j = JSONObject(file.readText())
+                val old = System.currentTimeMillis() - 30L * 24 * 3600 * 1000
+                j.keys().forEach { k ->
+                    val o = j.getJSONObject(k)
+                    val m = mutableMapOf<String, Long>()
+                    o.keys().forEach { t -> o.getLong(t).takeIf { it > old }?.let { m[t] = it } }
+                    if (m.isNotEmpty()) map[k] = m
+                }
+            }
+        }
+        fun isEmpty() = map.isEmpty()
+        fun get(key: String): Set<String> = map[key]?.keys.orEmpty()
+        fun add(key: String, tokens: Set<String>) {
+            if (key.isBlank()) return
+            val now = System.currentTimeMillis()
+            val m = map.getOrPut(key) { mutableMapOf() }
+            tokens.forEach { m[it] = now }
+            dirty = true
+        }
+        fun save() {
+            if (!dirty) return
+            file.parentFile?.mkdirs()
+            val tmp = File(file.path + ".tmp")
+            tmp.writeText(JSONObject().apply { map.forEach { (k, m) -> put(k, JSONObject(m as Map<*, *>)) } }.toString())
+            tmp.renameTo(file)
+        }
     }
 
     // ---- 端末側でまとめて変わったもの（GitHub へはまだ送っていない） ----

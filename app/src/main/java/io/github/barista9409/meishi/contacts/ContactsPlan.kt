@@ -55,6 +55,30 @@ object ContactsPlan {
         ).joinToString("\n")
     }
 
+    /** 中身を小さな印の集まりにする（巻き戻りを見分けるため。書き方の違いは同じとみなす） */
+    fun tokens(d: ContactData): Set<String> {
+        fun t(v: String) = java.text.Normalizer.normalize(v, java.text.Normalizer.Form.NFKC).lowercase().filter { it.isLetterOrDigit() }
+        return buildSet {
+            add("f:" + t(d.familyName)); add("g:" + t(d.givenName)); add("n:" + t(d.name))
+            add("fk:" + t(d.familyNameKana)); add("gk:" + t(d.givenNameKana)); add("m:" + t(d.note))
+            d.organizations.forEach { add("o:" + t(it.company + "|" + it.department + "|" + it.title)) }
+            d.phones.forEach { add("p:" + it.value.filter(Char::isDigit)) }
+            d.emails.forEach { add("e:" + it.value.trim().lowercase()) }
+            d.addresses.forEach { add("a:" + t(it.formatted.ifBlank { it.region + it.city + it.street })) }
+            d.groups.forEach { add("l:$it") }
+        }
+    }
+
+    /**
+     * 端末の変化が「巻き戻り」か：増えたものがすべて、前に GitHub からの直しで消えたもの（removed）で、
+     * しかも今の GitHub の中身の何かが消えている。本人が足しただけ（消えたものがない）なら巻き戻りではない
+     */
+    fun isRevert(dev: ContactData, remote: ContactData, removed: Set<String>): Boolean {
+        val a = tokens(dev); val b = tokens(remote)
+        val added = a - b; val lost = b - a
+        return added.isNotEmpty() && lost.isNotEmpty() && removed.containsAll(added)
+    }
+
     /** 一度に消す数がこれ以上なら、本人に通知で確かめてから消す */
     const val CONFIRM_DELETES = 1
 }

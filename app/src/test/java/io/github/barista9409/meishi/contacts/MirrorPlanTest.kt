@@ -153,3 +153,28 @@ class GistTest {
         assertTrue(ContactsPlan.gist(a) != ContactsPlan.gist(a.copy(groups = listOf("見本のラベル"))))
     }
 }
+
+class RevertTest {
+    private val old = ContactData("a", name = "見本太郎", familyName = "見本太郎", phones = listOf(ContactData.Typed("(000000)09000000000")), groups = listOf("古いラベル"))
+    private val now = ContactData("a", name = "見本 太郎", familyName = "見本", givenName = "太郎", phones = listOf(ContactData.Typed("09000000000")), groups = listOf("美術"))
+    private val removed = ContactsPlan.tokens(old) - ContactsPlan.tokens(now)
+
+    @Test fun backToOldIsRevert() {
+        assertTrue(ContactsPlan.isRevert(old, now, removed))
+    }
+
+    @Test fun mixedOldIsRevert() {
+        // Google がまとめたように、古い中身と今の中身が混ざっても巻き戻り
+        assertTrue(ContactsPlan.isRevert(old.copy(phones = old.phones + now.phones), now, removed))
+    }
+
+    @Test fun addingBackLabelIsNotRevert() {
+        // 本人が外したラベルを付け直しただけ（何も消えていない）
+        assertFalse(ContactsPlan.isRevert(now.copy(groups = now.groups + "古いラベル"), now, removed))
+    }
+
+    @Test fun newEditIsNotRevert() {
+        assertFalse(ContactsPlan.isRevert(now.copy(givenName = "次郎"), now, removed))
+        assertFalse(ContactsPlan.isRevert(old, now, emptySet()))
+    }
+}
