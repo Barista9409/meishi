@@ -10,67 +10,96 @@ class NengaTest {
         assertEquals(2027, Nenga.defaultYear(2026, 12)); assertEquals(2026, Nenga.defaultYear(2026, 1))
     }
 
+    private fun e(id: String, name: String, labels: List<String>, sent: Set<String> = emptySet(), got: Set<String> = emptySet()) =
+        Book.Entry(id, family = name.split(" ")[0], given = name.split(" ")[1], postal = "1000001", address = listOf("東京都見本区1-2-3"), labels = labels, sent = sent, got = got)
+
     @Test fun book() {
-        val n = Book.NENGA
-        val b = Book(year = 2026, entries = listOf(
-            Book.Entry("c:a", "見本 太郎", listOf(n, "家族"), sent = setOf(n), got = setOf(n)),
-            Book.Entry("c:b", "見本 花子", listOf(n, "仕事"), got = setOf(n)),
-            Book.Entry("c:c", "見本 一郎", listOf(n, "家族", Book.MOURN)),
-            Book.Entry("c:d", "見本 次郎", listOf(n, "家族")),
-            Book.Entry("c:e", "見本 三郎", listOf("家族")),
+        val n = "年賀状"; val m = "喪中"
+        val b = Book(year = 2026, name = "年賀状", entries = listOf(
+            e("a", "見本 太郎", listOf(n, "家族"), sent = setOf(n), got = setOf(n)),
+            e("b", "見本 花子", listOf(n, "仕事"), got = setOf(n)),
+            e("c", "見本 一郎", listOf(n, "家族", m)),
+            e("d", "見本 次郎", listOf(n, "家族")),
+            e("e", "見本 三郎", listOf("家族")),
         ))
-        assertEquals("2026", b.id)
-        // 刷る人：送るラベルが付いていて、まだ送っていない。年賀状なら喪中の人は外す。絞り込むラベルは全部付いている人だけ
-        assertEquals(listOf("c:b", "c:d"), b.toPrint(n).map { it.key })
-        assertEquals(listOf("c:d"), b.toPrint(n, listOf("家族")).map { it.key })
-        assertEquals(Book.Count(4, 1, 2, 2), b.count(n))
-        assertTrue(Book.Filter.REPLY.keep(b, n, b.entries[1])); assertFalse(Book.Filter.REPLY.keep(b, n, b.entries[0]))
-        // 寒中見舞いへ：喪中の人と、届いたのに送っていない人
-        assertEquals(listOf("c:b", "c:c"), b.kanchuCandidates().map { it.key })
-        val k = b.setLabel(listOf("c:b", "c:c"), Book.KANCHU, true)
-        assertTrue(k.kanchuCandidates().isEmpty())
-        // 寒中見舞いなら喪中の人も刷る
-        assertEquals(listOf("c:b", "c:c"), k.toPrint(Book.KANCHU).map { it.key })
-        // 送ったを付ける・ラベルを外すと印も消える
-        val m = k.mark(listOf("c:b"), Book.KANCHU, sent = true)
-        assertEquals(listOf("c:c"), m.toPrint(Book.KANCHU).map { it.key })
-        assertEquals(emptySet<String>(), m.setLabel(listOf("c:b"), Book.KANCHU, false).entries[1].sent)
-        // 次の年へ：何か送った・届いた人を、分けるラベルごと。喪中・寒中見舞い・印は持ち越さない
-        val next = Book.carryOver(m)
-        assertEquals(listOf("c:a", "c:b"), next.map { it.key })
-        assertEquals(listOf(n, "仕事"), next[1].labels)
+        assertEquals("2026年 年賀状", b.title)
+        // 刷る人：送るラベルが付いていて、まだ送っていない。絞り込むラベルは全部、外すラベルはどれも付いていない人
+        assertEquals(listOf("b", "c", "d"), b.toPrint(n).map { it.id })
+        assertEquals(listOf("b", "d"), b.toPrint(n, exclude = listOf(m)).map { it.id })
+        assertEquals(listOf("d"), b.toPrint(n, listOf("家族"), listOf(m)).map { it.id })
+        assertEquals(Book.Count(4, 1, 2), b.count(n))
+        assertTrue(Book.Filter.REPLY.keep(n, b.entries[1])); assertFalse(Book.Filter.REPLY.keep(n, b.entries[0]))
+        // ラベルを付けて送ったを付ける・ラベルを外すと印も消える
+        val k = b.setLabel(listOf("b", "c"), "寒中見舞い", true).mark(listOf("b"), "寒中見舞い", sent = true)
+        assertEquals(listOf("c"), k.toPrint("寒中見舞い").map { it.id })
+        assertEquals(emptySet<String>(), k.setLabel(listOf("b"), "寒中見舞い", false).entries[1].sent)
+        // ほかの帳面へ写す：名前・住所ごと。選んだラベルだけ持ち越し、送った・届いたは持ち越さない
+        val next = b.carryTo(setOf(n, "家族"), only = setOf("家族"))
+        assertEquals(listOf("見本 太郎", "見本 一郎", "見本 次郎", "見本 三郎"), next.map { it.name })
+        assertEquals(listOf(n, "家族"), next[1].labels)
         assertTrue(next[0].sent.isEmpty() && next[0].got.isEmpty())
+        assertEquals(listOf("東京都見本区1-2-3"), next[0].address)
+        assertFalse(next[0].id == "a")
         // 差出人は組み合わせごと（並びによらない）
         val s = Sender(family = "見本", given = "太郎")
         val w = b.withSender(n, listOf("家族"), s)
         assertEquals(s, w.senderFor(n, listOf("家族"))); assertEquals(null, w.senderFor(n, emptyList()))
         // ラベルの名前を変える
         val r = w.renameLabel("家族", "親戚")
-        assertEquals(listOf("c:a", "c:c", "c:d", "c:e"), r.entries.filter { "親戚" in it.labels }.map { it.key })
+        assertEquals(listOf("a", "c", "d", "e"), r.entries.filter { "親戚" in it.labels }.map { it.id })
         assertEquals(s, r.senderFor(n, listOf("親戚")))
         // JSON に書いて戻しても同じ
         assertEquals(w, Book.fromJson(w.toJson()))
     }
 
     @Test fun legacyBooks() {
-        // 前の版の帳面（年×種類×呼び名ごと）を年の帳面にまとめる
+        // 0.10 の帳面（年×種類×呼び名ごと）
         val a = Book.fromJson(org.json.JSONObject("""{"id":"x1","year":2026,"kind":"nenga","name":"家族向け","sender":{"family":"見本"},
             "entries":[{"key":"c:a","name":"見本 太郎","printed":true,"got":true},{"key":"c:b","name":"見本 花子","mourn":true}]}"""))
-        val k = Book.fromJson(org.json.JSONObject("""{"id":"x2","year":2026,"kind":"kanchu","name":"",
-            "entries":[{"key":"c:b","name":"見本 花子","printed":true}]}"""))
-        assertEquals(Book.Entry("c:a", "見本 太郎", listOf(Book.NENGA, "家族向け"), setOf(Book.NENGA), setOf(Book.NENGA)), a.entries[0])
-        assertEquals("見本", a.senderFor(Book.NENGA, listOf("家族向け"))?.family)
-        val c = Book.combine(2026, listOf(a, k))
-        assertEquals("2026", c.id)
-        assertEquals(Book.Entry("c:b", "見本 花子", listOf(Book.NENGA, "家族向け", Book.MOURN, Book.KANCHU), setOf(Book.KANCHU)), c.entries[1])
+        assertEquals("年賀状 家族向け", a.name)
+        val e0 = a.entries[0]
+        assertEquals(listOf("c:a", "見本", "太郎"), listOf(e0.link, e0.family, e0.given))
+        assertEquals(listOf("年賀状", "家族向け"), e0.labels); assertEquals(setOf("年賀状"), e0.sent); assertTrue(e0.fill)
+        assertEquals(listOf("年賀状", "家族向け", "喪中"), a.entries[1].labels)
+        assertEquals("見本", a.senderFor("年賀状", listOf("家族向け"))?.family)
+        // 0.11 の帳面（年ごと。人は key と name だけ）
+        val b = Book.fromJson(org.json.JSONObject("""{"id":"2026","year":2026,"labels":["年賀状"],
+            "entries":[{"key":"c:a","name":"見本 太郎","labels":["年賀状"],"sent":["年賀状"]}]}"""))
+        assertEquals("c:a", b.entries[0].link); assertEquals(setOf("年賀状"), b.entries[0].sent); assertTrue(b.entries[0].fill)
     }
 
-    @Test fun merge() {
-        val n = Book.NENGA
-        val b = Book(year = 2025, entries = listOf(Book.Entry("c:a", "見本 太郎", listOf(n), got = setOf(n))))
-        val m = Book.merge(b, listOf(Book.Entry("c:a", "見本 太郎") to Nenga.Mark(sent = true), Book.Entry("c:b", "見本 花子") to Nenga.Mark(mourn = true)), n, listOf("家族"))
-        assertEquals(Book.Entry("c:a", "見本 太郎", listOf(n, "家族"), setOf(n), setOf(n)), m.entries[0])
-        assertEquals(Book.Entry("c:b", "見本 花子", listOf(n, "家族", Book.MOURN)), m.entries[1])
+    @Test fun fromRowsAndMerge() {
+        val rows = listOf(
+            NengaRow("見本", "太郎", "1000001", "東京都見本区1-2-3", "サンプルハイツ101", "", "", "", listOf("花子"),
+                mapOf(2025 to Nenga.Mark(sent = true, got = true), 2026 to Nenga.Mark(mourn = true))),
+            NengaRow("見本", "次郎", "0600001", "北海道見本市1", "", "株式会社サンプル", "営業部", "", emptyList(), emptyMap()),
+        )
+        val by = Book.fromRows(rows, 2027, "年賀状", "喪中", listOf("家族"))
+        assertEquals(listOf(2026, 2025), by.keys.toList())
+        val t = by[2025]!!.single()
+        assertEquals(listOf("東京都見本区1-2-3", "サンプルハイツ101"), t.address)
+        assertEquals(listOf("花子"), t.joint)
+        assertEquals(listOf("年賀状", "家族"), t.labels); assertEquals(setOf("年賀状"), t.sent); assertEquals(setOf("年賀状"), t.got)
+        // 喪中の年は喪中のラベル。どの年にも印のない人はいちばん新しい年に
+        assertEquals(listOf("見本 太郎", "見本 次郎"), by[2026]!!.map { it.name })
+        assertEquals(listOf("年賀状", "喪中", "家族"), by[2026]!![0].labels)
+        assertTrue(by[2026]!![1].showOrg)
+        // 名前で同じ人に足す（空の項目だけ埋め、ラベルと印を足し合わせる）
+        val have = Book(year = 2025, entries = listOf(Book.Entry("z", family = "見本", given = "太郎", labels = listOf("仕事"))))
+        val merged = have.mergeEntries(by[2025]!!)
+        assertEquals(1, merged.entries.size)
+        assertEquals(listOf("仕事", "年賀状", "家族"), merged.entries[0].labels)
+        assertEquals("1000001", merged.entries[0].postal)
+    }
+
+    @Test fun compareWithContact() {
+        val e = Book.Entry("a", family = "見本", given = "太郎", postal = "100-0001", address = listOf("東京都見本区1丁目2番3号"))
+        val same = Atena("c:x", "見本 太郎", "1000001", listOf("見本区1-2-3"), "", "", "見本", "太郎", emptyList(), "様")
+        assertEquals(emptyList<String>(), BookLink.differences(e, same))
+        val moved = same.copy(postal = "0600001", address = listOf("北海道見本市1"), family = "干物")
+        assertEquals(listOf("名前", "郵便番号", "住所"), BookLink.differences(e, moved))
+        val f = BookLink.fromContact(e.copy(honorific = "御家族様"), moved)
+        assertEquals(listOf("干物", "0600001", "御家族様", "c:x"), listOf(f.family, f.postal, f.honorific, f.link))
     }
 
     @Test fun parseList() {

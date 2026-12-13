@@ -1026,7 +1026,7 @@ fun ContactDetailScreen(id: Long, onBack: () -> Unit, onOpenCard: (String) -> Un
             val bookRecords = remember(p.lookupKey, version) { runCatching { io.github.barista9409.meishi.print.BookStore(ctx).of("c:${p.lookupKey}") }.getOrDefault(emptyList()) }
             if (bookRecords.isNotEmpty()) Group(c) {
                 Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
-                    Text("年賀状などの記録", color = c.label, fontSize = 13.sp)
+                    Text("宛名印刷の帳面", color = c.label, fontSize = 13.sp)
                     bookRecords.forEach { (b, e) ->
                         // 例：2027年：年賀状（送った・届いた）・家族・喪中
                         val labels = e.labels.map { l ->
@@ -1034,6 +1034,7 @@ fun ContactDetailScreen(id: Long, onBack: () -> Unit, onOpenCard: (String) -> Un
                             if (m.isEmpty()) l else "$l（${m.joinToString("・")}）"
                         }
                         Text(b.title + "：" + labels.joinToString("・").ifEmpty { "ラベルなし" }, color = c.label, fontSize = 16.sp)
+                        if (e.address.isNotEmpty()) Text("帳面の住所：" + (listOfNotNull(e.postal.takeIf { it.isNotBlank() }?.let { "〒$it" }) + e.address).joinToString(" "), color = c.sub, fontSize = 13.sp)
                     }
                 }
             }

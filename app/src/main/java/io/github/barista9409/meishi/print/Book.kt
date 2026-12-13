@@ -2,16 +2,21 @@ package io.github.barista9409.meishi.print
 
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.UUID
 
 /**
- * 帳面：その年の送り先の一覧（年ごとに1冊。id は年の数字）。
- * 1人ごとに自由なラベル（年賀状・寒中見舞い・喪中・家族・仕事 など）を付け、ラベルごとに「送った」「届いた」を付ける。
- * 刷るときは「送るラベル」（と絞り込むラベル）を選ぶ。差出人はその組み合わせごとに覚える。
- * 端末の中（filesDir/books/<id>.json）に置き、GitHub の同期を設定していれば books/<id>.json にもバックアップする
+ * 帳面：宛先の一覧1冊（年賀状・DM など、用途ごとに何冊でも作れる）。年と名前を持つ。
+ * 1人ごとの名前・住所などは帳面の中に持つ（連絡先とは別。住所が変わっても、その年に送った先が残る）。連絡先とは link でつなぐだけ。
+ * 1人ごとに自由なラベルを付け、ラベルごとに「送った」「届いた」を付ける。刷るときは「送るラベル」と絞り込むラベル・外すラベルを選ぶ。
+ * 差出人は送るラベルと絞り込むラベルの組み合わせごとに覚える。
+ * 端末の中（filesDir/books/<id>.json）に置き、GitHub の同期を設定していれば books/<id>.json にもバックアップする。
+ * 1冊をファイル（.json）に書き出し・読み込みできる（家族と分け合うため）
  */
 data class Book(
-    val id: String,
+    val id: String = newId(16),
     val year: Int,
+    /** 帳面の名前（年賀状・DM など。空でもよい） */
+    val name: String = "",
     /** 決めてあるラベルの並び（人がいなくても残す） */
     val labels: List<String> = emptyList(),
     /** 差出人：送るラベルと絞り込むラベルの組み合わせ（senderKey）ごと */
@@ -19,55 +24,105 @@ data class Book(
     val entries: List<Entry> = emptyList(),
     val updatedAt: Long = System.currentTimeMillis(),
 ) {
-    constructor(year: Int, entries: List<Entry> = emptyList(), labels: List<String> = emptyList()) : this(idOf(year), year, labels, emptyMap(), entries)
-
-    /** 送り先1人分。key は連絡先なら "c:lookupKey"、名刺なら "n:uid"。name は見つからないときの手がかり */
+    /** 宛先1人分。link は連絡先なら "c:lookupKey"、名刺なら "n:uid"、つないでいなければ空 */
     data class Entry(
-        val key: String,
-        val name: String,
+        val id: String = newId(8),
+        val link: String = "",
+        val family: String = "",
+        val given: String = "",
+        val honorific: String = "様",
+        val joint: List<String> = emptyList(),
+        val company: String = "",
+        val department: String = "",
+        /** 会社・部署を宛名に入れるか */
+        val showOrg: Boolean = false,
+        val postal: String = "",
+        /** 住所（1行目：番地まで、2行目：建物など） */
+        val address: List<String> = emptyList(),
         val labels: List<String> = emptyList(),
         /** 送ったラベル */
         val sent: Set<String> = emptySet(),
         /** 届いたラベル */
         val got: Set<String> = emptySet(),
+        /** 前の版から移したばかりで、名前・住所を連絡先からまだ写していない */
+        val fill: Boolean = false,
     ) {
-        val mourn: Boolean get() = MOURN in labels
+        val name: String get() = listOf(family, given).filter { it.isNotBlank() }.joinToString(" ")
+
+        fun atena(): Atena = Atena("b:$id", name, postal, address, company, department, family, given, joint, honorific, showOrg)
+
+        /** 宛名の中身を入れかえる（ラベル・印・つながりはそのまま） */
+        fun with(a: Atena): Entry = copy(family = a.family, given = a.given, honorific = a.honorific, joint = a.joint, company = a.company,
+            department = a.department, showOrg = a.showOrg, postal = a.postal, address = a.address.filter { it.isNotBlank() }, fill = false)
+
+        fun toJson(): JSONObject = JSONObject().put("id", id).apply {
+            if (link.isNotEmpty()) put("link", link)
+            put("family", family).put("given", given).put("honorific", honorific)
+            if (joint.isNotEmpty()) put("joint", JSONArray(joint))
+            if (company.isNotEmpty()) put("company", company)
+            if (department.isNotEmpty()) put("department", department)
+            if (showOrg) put("showOrg", true)
+            put("postal", postal).put("address", JSONArray(address)).put("labels", JSONArray(labels))
+            if (sent.isNotEmpty()) put("sent", JSONArray(labels.filter { it in sent } + sent.filter { it !in labels }.sorted()))
+            if (got.isNotEmpty()) put("got", JSONArray(labels.filter { it in got } + got.filter { it !in labels }.sorted()))
+            if (fill) put("fill", true)
+        }
+
+        companion object {
+            fun fromJson(e: JSONObject): Entry {
+                // 前の版（0.10・0.11）の1人分：key と name だけ。名前・住所はあとで連絡先から写す
+                if (!e.has("id") && e.has("key")) {
+                    val (f, g) = splitName(e.optString("name"))
+                    val main = e.optJSONArray("labels")
+                    return Entry(link = e.getString("key"), family = f, given = g, labels = strings(main),
+                        sent = strings(e.optJSONArray("sent")).toSet(), got = strings(e.optJSONArray("got")).toSet(), fill = true)
+                }
+                return Entry(e.getString("id"), e.optString("link"), e.optString("family"), e.optString("given"), e.optString("honorific", "様"),
+                    strings(e.optJSONArray("joint")), e.optString("company"), e.optString("department"), e.optBoolean("showOrg"),
+                    e.optString("postal"), strings(e.optJSONArray("address")), strings(e.optJSONArray("labels")),
+                    strings(e.optJSONArray("sent")).toSet(), strings(e.optJSONArray("got")).toSet(), e.optBoolean("fill"))
+            }
+
+            fun splitName(name: String): Pair<String, String> = name.trim().split(Regex("[ 　]+"), limit = 2).let { it[0] to it.getOrElse(1) { "" } }
+
+            fun of(a: Atena, link: String = a.key): Entry = Entry(link = link).with(a)
+        }
     }
 
-    val title: String get() = "${year}年"
+    val title: String get() = "${year}年" + if (name.isNotBlank()) " $name" else ""
 
     /** 使っているラベル（決めた順、そのあと人に付いている順） */
     val allLabels: List<String> get() = (labels + entries.flatMap { it.labels }).distinct()
 
-    data class Count(val all: Int, val sent: Int, val got: Int, val left: Int)
+    data class Count(val all: Int, val sent: Int, val got: Int)
     fun count(label: String): Count {
         val has = entries.filter { label in it.labels }
-        return Count(has.size, has.count { label in it.sent }, has.count { label in it.got }, toPrint(label).size)
+        return Count(has.size, has.count { label in it.sent }, has.count { label in it.got })
     }
 
-    /** 刷る人：送るラベルと絞り込むラベルが全部付いていて、まだ送っていない人。年賀状なら喪中の人は外す */
-    fun toPrint(send: String, filters: Collection<String> = emptyList()): List<Entry> = entries.filter { e ->
-        send in e.labels && filters.all { it in e.labels } && send !in e.sent && !(isNenga(send) && e.mourn)
+    /** 刷る人：送るラベルと絞り込むラベルが全部付いていて、外すラベルがどれも付いておらず、まだ送っていない人 */
+    fun toPrint(send: String, filters: Collection<String> = emptyList(), exclude: Collection<String> = emptyList()): List<Entry> = entries.filter { e ->
+        send in e.labels && filters.all { it in e.labels } && exclude.none { it in e.labels } && send !in e.sent
     }
 
     private fun touch(list: List<Entry>, labels: List<String> = this.labels) = copy(entries = list, labels = labels, updatedAt = System.currentTimeMillis())
 
-    fun update(key: String, f: (Entry) -> Entry) = touch(entries.map { if (it.key == key) f(it) else it })
-    fun add(list: List<Entry>) = touch(entries + list.filter { e -> entries.none { it.key == e.key } }.distinctBy { it.key })
-    fun remove(key: String) = touch(entries.filter { it.key != key })
+    fun update(id: String, f: (Entry) -> Entry) = touch(entries.map { if (it.id == id) f(it) else it })
+    fun add(list: List<Entry>) = touch(entries + list, (labels + list.flatMap { it.labels }).distinct())
+    fun remove(ids: Collection<String>) = touch(entries.filter { it.id !in ids })
 
     /** この人たちにラベルを付ける・外す（外すと、そのラベルの送った・届いたも消える） */
-    fun setLabel(keys: Collection<String>, label: String, on: Boolean): Book = touch(entries.map { e ->
+    fun setLabel(ids: Collection<String>, label: String, on: Boolean): Book = touch(entries.map { e ->
         when {
-            e.key !in keys -> e
+            e.id !in ids -> e
             on -> if (label in e.labels) e else e.copy(labels = e.labels + label)
             else -> e.copy(labels = e.labels - label, sent = e.sent - label, got = e.got - label)
         }
     }, if (on) (labels + label).distinct() else labels)
 
     /** 送った・届いたを付ける・外す（付けるときはラベルも付ける） */
-    fun mark(keys: Collection<String>, label: String, sent: Boolean? = null, got: Boolean? = null): Book = touch(entries.map { e ->
-        if (e.key !in keys) e else e.copy(
+    fun mark(ids: Collection<String>, label: String, sent: Boolean? = null, got: Boolean? = null): Book = touch(entries.map { e ->
+        if (e.id !in ids) e else e.copy(
             labels = if ((sent == true || got == true) && label !in e.labels) e.labels + label else e.labels,
             sent = when (sent) { true -> e.sent + label; false -> e.sent - label; null -> e.sent },
             got = when (got) { true -> e.got + label; false -> e.got - label; null -> e.got },
@@ -81,47 +136,61 @@ data class Book(
             senders = senders.mapKeys { (k, _) -> k.split(SEP).r().let { senderKey(it.first(), it.drop(1)) } }, updatedAt = System.currentTimeMillis())
     }
 
-    fun deleteLabel(label: String) = setLabel(entries.map { it.key }, label, false).let { it.copy(labels = it.labels - label) }
+    fun deleteLabel(label: String) = setLabel(entries.map { it.id }, label, false).let { it.copy(labels = it.labels - label) }
 
     fun senderFor(send: String, filters: Collection<String>): Sender? = senders[senderKey(send, filters)]
     fun withSender(send: String, filters: Collection<String>, s: Sender) = copy(senders = senders + (senderKey(send, filters) to s), updatedAt = System.currentTimeMillis())
 
-    /** 寒中見舞いにしたほうがよい人：喪中の人と、年賀状が届いたのに送っていない人（もう寒中見舞いが付いている人は除く） */
-    fun kanchuCandidates(): List<Entry> = entries.filter { e ->
-        KANCHU !in e.labels && (e.mourn || e.got.any { isNenga(it) && it !in e.sent })
-    }
-
     /** 一覧の絞り方（選んだラベルについて） */
     enum class Filter(val title: String) {
-        ALL("全員"), LEFT("まだ送っていない"), REPLY("届いたのに送っていない"), NOT_GOT("届いていない");
-        fun keep(b: Book, label: String, e: Entry) = label in e.labels && when (this) {
+        ALL("全員"), LEFT("まだ送っていない"), REPLY("届いたのに送っていない"), NOT_GOT("送ったのに届いていない");
+        fun keep(label: String, e: Entry) = label in e.labels && when (this) {
             ALL -> true
-            LEFT -> e in b.toPrint(label)
+            LEFT -> label !in e.sent
             REPLY -> label in e.got && label !in e.sent
             NOT_GOT -> label in e.sent && label !in e.got
         }
     }
 
     fun toJson(): JSONObject = JSONObject()
-        .put("id", id).put("year", year).put("labels", JSONArray(labels))
+        .put("format", FORMAT).put("id", id).put("year", year).put("name", name).put("labels", JSONArray(labels))
         .put("senders", JSONObject().apply { senders.forEach { (k, s) -> put(k, senderJson(s)) } })
-        .put("entries", JSONArray(entries.map { e ->
-            JSONObject().put("key", e.key).put("name", e.name).put("labels", JSONArray(e.labels)).apply {
-                if (e.sent.isNotEmpty()) put("sent", JSONArray(e.labels.filter { it in e.sent } + e.sent.filter { it !in e.labels }.sorted()))
-                if (e.got.isNotEmpty()) put("got", JSONArray(e.labels.filter { it in e.got } + e.got.filter { it !in e.labels }.sorted()))
-            }
-        }))
+        .put("entries", JSONArray(entries.map { it.toJson() }))
         .put("updatedAt", updatedAt)
 
+    /**
+     * 次の帳面へ：この帳面の人を、名前・住所ごと写す。送った・届いたは持ち越さず、ラベルは keep にあるものだけ。
+     * only を選べば、そのラベルのどれかが付いた人だけ
+     */
+    fun carryTo(keep: Collection<String>, only: Collection<String> = emptyList()): List<Entry> =
+        entries.filter { e -> only.isEmpty() || e.labels.any { it in only } }.map { e -> e.copy(id = newId(8), labels = e.labels.filter { it in keep }, sent = emptySet(), got = emptySet()) }
+
+    /**
+     * 名前で同じ人を探して足す（いなければ新しく）。いる人は空の項目だけ埋め、ラベル・送った・届いたを足し合わせる
+     */
+    fun mergeEntries(list: List<Entry>): Book {
+        val out = entries.toMutableList()
+        for (e in list) {
+            val i = out.indexOfFirst { Nenga.key(it.family + it.given) == Nenga.key(e.family + e.given) && (it.family + it.given).isNotBlank() }
+            if (i < 0) { out += e; continue }
+            val o = out[i]
+            out[i] = o.copy(
+                link = o.link.ifEmpty { e.link }, given = o.given.ifEmpty { e.given }, joint = o.joint.ifEmpty { e.joint },
+                company = o.company.ifEmpty { e.company }, department = o.department.ifEmpty { e.department },
+                postal = o.postal.ifEmpty { e.postal }, address = o.address.ifEmpty { e.address },
+                labels = (o.labels + e.labels).distinct(), sent = o.sent + e.sent, got = o.got + e.got,
+            )
+        }
+        return touch(out, (labels + list.flatMap { it.labels }).distinct())
+    }
+
     companion object {
-        const val NENGA = "年賀状"
-        const val KANCHU = "寒中見舞い"
-        const val MOURN = "喪中"
+        /** 書き出したファイルのしるし */
+        const val FORMAT = "meishi-book"
         /** 差出人の組み合わせの区切り */
         private const val SEP = "・"
 
-        fun idOf(year: Int) = year.toString()
-        fun isNenga(label: String) = "年賀" in label
+        fun newId(n: Int) = UUID.randomUUID().toString().replace("-", "").take(n)
         fun senderKey(send: String, filters: Collection<String>) = (listOf(send) + filters.filter { it != send }.sorted()).joinToString(SEP)
 
         private fun strings(a: JSONArray?) = a?.let { (0 until it.length()).map(it::getString) }.orEmpty()
@@ -136,68 +205,52 @@ data class Book(
             val arr = o.optJSONArray("entries") ?: JSONArray()
             val ss = o.optJSONObject("senders") ?: JSONObject()
             return Book(
-                id = o.getString("id"), year = o.getInt("year"), labels = strings(o.optJSONArray("labels")),
+                id = o.getString("id"), year = o.getInt("year"), name = o.optString("name"), labels = strings(o.optJSONArray("labels")),
                 senders = ss.keys().asSequence().associateWith { senderOf(ss.getJSONObject(it)) },
-                entries = (0 until arr.length()).map { i -> arr.getJSONObject(i).let { e ->
-                    Entry(e.getString("key"), e.optString("name"), strings(e.optJSONArray("labels")), strings(e.optJSONArray("sent")).toSet(), strings(e.optJSONArray("got")).toSet())
-                } },
+                entries = (0 until arr.length()).map { Entry.fromJson(arr.getJSONObject(it)) },
                 updatedAt = o.optLong("updatedAt"),
             )
         }
 
         /**
-         * 前の版（0.10）の帳面（年×種類×呼び名ごと）を、この年の帳面の形にする。
-         * 種類（年賀状など）と呼び名（家族向けなど）をラベルにし、刷った・届いたは種類のラベルに、相手が喪中は「喪中」のラベルにする。id は前のまま
+         * 0.10 の帳面（年×種類×呼び名ごと）。種類と呼び名を帳面の名前とラベルにし、刷った・届いたは種類のラベルに、相手が喪中は「喪中」のラベルにする
          */
         fun legacy(o: JSONObject): Book {
-            val kind = when (o.optString("kind").lowercase()) { "nenga" -> NENGA; "kanchu" -> KANCHU; "mochu" -> "喪中はがき"; else -> "" }
+            val kind = when (o.optString("kind").lowercase()) { "nenga" -> "年賀状"; "kanchu" -> "寒中見舞い"; "mochu" -> "喪中はがき"; else -> "" }
             val name = o.optString("name").trim()
             val main = kind.ifEmpty { name.ifEmpty { "その他" } }
             val extra = listOfNotNull(name.takeIf { it.isNotEmpty() && it != main })
             val arr = o.optJSONArray("entries") ?: JSONArray()
             val entries = (0 until arr.length()).map { i -> arr.getJSONObject(i).let { e ->
-                Entry(e.getString("key"), e.optString("name"), listOf(main) + extra + listOfNotNull(MOURN.takeIf { e.optBoolean("mourn") }),
-                    if (e.optBoolean("printed")) setOf(main) else emptySet(), if (e.optBoolean("got")) setOf(main) else emptySet())
+                val (f, g) = Entry.splitName(e.optString("name"))
+                Entry(link = e.getString("key"), family = f, given = g, labels = listOf(main) + extra + listOfNotNull("喪中".takeIf { e.optBoolean("mourn") }),
+                    sent = if (e.optBoolean("printed")) setOf(main) else emptySet(), got = if (e.optBoolean("got")) setOf(main) else emptySet(), fill = true)
             } }
-            return Book(o.getString("id"), o.getInt("year"), listOf(main) + extra, mapOf(senderKey(main, extra) to senderOf(o.optJSONObject("sender"))),
-                entries, o.optLong("updatedAt"))
-        }
-
-        /** 同じ年の帳面をまとめる（前の版の種類ごとの帳面を1冊に）。同じ人はラベルと印を足し合わせる */
-        fun combine(year: Int, books: List<Book>): Book {
-            val map = LinkedHashMap<String, Entry>()
-            for (b in books) for (e in b.entries) {
-                val have = map[e.key]
-                map[e.key] = if (have == null) e else have.copy(labels = (have.labels + e.labels).distinct(), sent = have.sent + e.sent, got = have.got + e.got)
-            }
-            return Book(idOf(year), year, books.flatMap { it.allLabels }.distinct(), books.fold(emptyMap()) { m, b -> m + b.senders }, map.values.toList(),
-                System.currentTimeMillis())
+            return Book(o.getString("id"), o.getInt("year"), (listOf(main) + extra).joinToString(" "), listOf(main) + extra,
+                mapOf(senderKey(main, extra) to senderOf(o.optJSONObject("sender"))), entries, o.optLong("updatedAt"))
         }
 
         /**
-         * 取り込んだ記録を帳面に入れる。label（年賀状）に送った・届いた、喪中なら「喪中」、extra のラベル（家族 など）も付ける。
-         * 同じ人がもういれば足す（消さない）
+         * 年賀状リスト（Excel・CSV）の行を、年ごとの宛先にする。ある年に記録（送った・届いた・喪中）のある行をその年に入れ、
+         * どの年にも記録がない行はいちばん新しい年（年の列がなければ fallbackYear）に入れる。
+         * みんなに mark のラベルを付けて送った・届いたをそこに、喪中なら mourn のラベルも付ける。extra のラベルはみんなに付ける
          */
-        fun merge(book: Book, marks: List<Pair<Entry, Nenga.Mark>>, label: String = NENGA, extra: List<String> = emptyList()): Book {
-            var b = book.copy(labels = (book.labels + label + extra).distinct())
-            for ((e, m) in marks) {
-                val add = listOf(label) + extra + listOfNotNull(MOURN.takeIf { m.mourn })
-                if (b.entries.none { it.key == e.key }) b = b.add(listOf(Entry(e.key, e.name)))
-                b = b.update(e.key) { it.copy(labels = (it.labels + add).distinct(),
-                    sent = if (m.sent) it.sent + label else it.sent, got = if (m.got) it.got + label else it.got) }
+        fun fromRows(rows: List<NengaRow>, fallbackYear: Int, mark: String, mourn: String, extra: List<String>): Map<Int, List<Entry>> {
+            val latest = rows.flatMap { it.years.keys }.maxOrNull() ?: fallbackYear
+            val out = sortedMapOf<Int, MutableList<Entry>>(compareByDescending { it })
+            for (r in rows) {
+                val years = r.years.ifEmpty { mapOf(latest to Nenga.Mark()) }
+                for ((y, m) in years) {
+                    val ls = (listOfNotNull(mark.takeIf { it.isNotBlank() }, mourn.takeIf { it.isNotBlank() && m.mourn }) + extra).distinct()
+                    out.getOrPut(y) { mutableListOf() } += Entry(
+                        family = r.family, given = r.given, honorific = Atena.honorificFor(r.family, r.given), joint = r.joint,
+                        company = r.company, department = r.department, showOrg = r.company.isNotBlank(), postal = r.postal,
+                        address = listOf(r.address, r.building).filter { it.isNotBlank() }, labels = ls,
+                        sent = if (m.sent && mark.isNotBlank()) setOf(mark) else emptySet(), got = if (m.got && mark.isNotBlank()) setOf(mark) else emptySet(),
+                    )
+                }
             }
-            return b
-        }
-
-        /** 年ごとに入れかわるラベル（次の年へ持ち越さない） */
-        fun yearly(label: String) = label == MOURN || label == KANCHU || "喪中" in label
-
-        /** 前の年の帳面から次の年へ：何か送ったか届いた人を、分けるラベル（家族・仕事・年賀状 など）ごと。喪中・寒中見舞いと送った・届いたは持ち越さない */
-        fun carryOver(prev: Book): List<Entry> = prev.entries.filter { it.sent.isNotEmpty() || it.got.isNotEmpty() }.map { e ->
-            val keep = e.labels.filter { !yearly(it) }.toMutableList()
-            // 喪中で寒中見舞いにした人も、次の年は年賀状に戻す
-            if (keep.none { isNenga(it) } && (e.mourn || KANCHU in e.labels) && prev.allLabels.any { it == NENGA }) keep.add(0, NENGA)
-            Entry(e.key, e.name, keep)
+            return out
         }
     }
 }
