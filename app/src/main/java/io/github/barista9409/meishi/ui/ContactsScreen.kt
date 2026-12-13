@@ -1030,10 +1030,10 @@ fun ContactDetailScreen(id: Long, onBack: () -> Unit, onOpenCard: (String) -> Un
                     bookRecords.forEach { (b, e) ->
                         // 例：2027年：年賀状（送った・届いた）・家族・喪中
                         val labels = e.labels.map { l ->
-                            val m = listOfNotNull("送った".takeIf { l in e.sent }, "届いた".takeIf { l in e.got })
+                            val m = listOfNotNull("送った".takeIf { l in e.sent }, "届いた".takeIf { l in e.got }, "送らない".takeIf { l in e.skip })
                             if (m.isEmpty()) l else "$l（${m.joinToString("・")}）"
                         }
-                        val own = listOfNotNull("送った".takeIf { "" in e.sent }, "届いた".takeIf { "" in e.got })
+                        val own = listOfNotNull("送った".takeIf { "" in e.sent }, "届いた".takeIf { "" in e.got }, "送らない".takeIf { "" in e.skip })
                         Text(b.title + (if (own.isNotEmpty()) "（${own.joinToString("・")}）" else "") + if (labels.isNotEmpty()) "：" + labels.joinToString("・") else "",
                             color = c.label, fontSize = 16.sp)
                         if (e.address.isNotEmpty()) Text("帳面の住所：" + (listOfNotNull(e.postal.takeIf { it.isNotBlank() }?.let { "〒$it" }) + e.address).joinToString(" "), color = c.sub, fontSize = 13.sp)
