@@ -126,3 +126,15 @@ class SameAddressTest {
         org.junit.Assert.assertFalse(ContactsReader.sameText("見本町1-2-3", "見本町1-2-4"))
     }
 }
+
+class TidyChangesTest {
+    @Test fun keepsLastAndDropsMissingDeletes() {
+        val out = io.github.barista9409.meishi.sync.SyncEngine.tidy(listOf(
+            io.github.barista9409.meishi.sync.GitHub.Change("a.json", content = "1"),
+            io.github.barista9409.meishi.sync.GitHub.Change("a.json", content = "2"),
+            io.github.barista9409.meishi.sync.GitHub.Change("b.json", delete = true),
+            io.github.barista9409.meishi.sync.GitHub.Change("c.json", delete = true),
+        ), mapOf("c.json" to "x"))
+        assertEquals(listOf("a.json:2", "c.json:null"), out.map { it.path + ":" + it.content })
+    }
+}

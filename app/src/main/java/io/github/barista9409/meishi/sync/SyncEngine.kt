@@ -228,7 +228,9 @@ class SyncEngine(private val context: Context) {
                 (if (c != null && c.vanishedHeld > 0) "・端末から消えた連絡先 ${c.vanishedHeld}（確かめ待ちなので GitHub には残す）" else "") + "）" +
                 // 消した連絡先は名前を残す（GitHub の履歴から探して戻せるように）
                 ((c?.deletedNames.orEmpty() + mirror?.first?.deletedNames.orEmpty()).let { n -> if (n.isNotEmpty()) "\n\n消した連絡先：" + n.joinToString("、") else "" })
-            gh.commit(head, changes, msg)
+            // 同じファイルへの変更は最後のものだけにし、GitHub にないファイルを消す指示は外す
+            // （どちらも GitHub が 422 で断り、同期が先へ進めなくなるため）
+            gh.commit(head, tidy(changes, tree), msg)
             contacts?.second?.invoke()
             mirror?.second?.invoke()
             books?.second?.invoke()
@@ -245,6 +247,10 @@ class SyncEngine(private val context: Context) {
     }
 
     companion object {
+        /** コミットに入れる変更を整える：同じパスは最後の1つだけ、GitHub にないファイルの削除は入れない */
+        internal fun tidy(changes: List<GitHub.Change>, tree: Map<String, String>): List<GitHub.Change> =
+            changes.associateBy { it.path }.values.filter { !it.delete || it.path in tree }
+
         const val CARDS = "cards/"
         const val IMAGES = "images/"
         private const val DOWNLOADS_PER_ROUND = 60
