@@ -360,9 +360,10 @@ private fun BookScreen(book: Book, books: List<Book>, people: List<ContactsReade
                         Text(" " + a.problems.joinToString("・"), color = Color(0xFFFF9500), fontSize = 13.sp)
                     }
                     FlowRow(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        val sent = Book.BOOK in e.sent; val got = Book.BOOK in e.got
+                        val sent = Book.BOOK in e.sent; val got = Book.BOOK in e.got; val skip = Book.BOOK in e.skip
                         Mark("送った", sent, c.blue, c) { onSave(book.mark(listOf(e.id), Book.BOOK, sent = !sent)) }
                         Mark("届いた", got, Color(0xFF34C759), c) { onSave(book.mark(listOf(e.id), Book.BOOK, got = !got)) }
+                        Mark("送らない", skip, Color(0xFF8E8E93), c) { onSave(book.mark(listOf(e.id), Book.BOOK, skip = !skip)) }
                         e.labels.forEach { l -> EntryLabel(book, e, l, c, onSave) }
                         AddLabelChip(book, e, c, onNew = { newLabelFor = listOf(e.id) }) { l -> onSave(book.setLabel(listOf(e.id), l, true)) }
                     }
@@ -550,7 +551,7 @@ private fun LinkPane(book: Book, people: List<ContactsReader.Person>, c: Ios, on
 
 /**
  * 刷る：前の画面で選んだもの（帳面そのもの＝全員か、ラベル）の人を並べ、送った・届いたを見せる。
- * まだ送っていない人（そのラベルでなければ喪中の人を除く）に最初からチェック。チェックは手で外せ、端末に覚える。
+ * まだ送っていない人（「送らない」の印がある人を除く）に最初からチェック。チェックを外すと「送らない」の印になり、帳面に残る。
  * 差出人は登録した中から選ぶ。見本へ進み、刷り終わったらチェックした人に「送った」を付ける
  */
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
@@ -566,14 +567,11 @@ private fun PrintSetup(book: Book, store: PrintStore, c: Ios, initial: String?, 
     var preview by remember { mutableStateOf(false) }
     var page by rememberSaveable { mutableIntStateOf(0) }
     var editing by remember { mutableStateOf<Book.Entry?>(null) }
-    // 手で付け外ししたチェック（id → チェック）。端末に覚える
-    var picks by remember(book.id, send) { mutableStateOf(store.picks(book.id, send)) }
-    fun setPicks(m: Map<String, Boolean>) { picks = m; store.setPicks(book.id, send, m) }
+    // 送った人をもう一度刷るとき（この画面のあいだだけ）
+    var again by remember(book.id, send) { mutableStateOf(setOf<String>()) }
     val sender = book.senderFor(send, filters) ?: book.senders.entries.firstOrNull { it.key.startsWith(send.ifEmpty { "*" }) }?.value ?: store.sender
     val people = book.entries.filter { send == Book.BOOK || send in it.labels }
-    val mourn = "喪中"
-    fun default(e: Book.Entry) = send !in e.sent && (send == mourn || mourn !in e.labels)
-    fun checked(e: Book.Entry) = picks[e.id] ?: default(e)
+    fun checked(e: Book.Entry) = if (send in e.sent) e.id in again else send !in e.skip
     val picked = people.filter(::checked)
     val printList = picked.map { it.atena() }
     val title = "${book.year}年 ${book.sendName(send)}"
@@ -589,7 +587,7 @@ private fun PrintSetup(book: Book, store: PrintStore, c: Ios, initial: String?, 
         PreviewPane(printList, store, sender, title, c, "刷り終わったら：この${printList.size}人の「${book.sendName(send)}」に「送った」を付ける",
             onMarkSent = {
                 onSave(book.withSender(send, filters, sender).mark(picked.map { it.id }, send, sent = true))
-                setPicks(picks - picked.map { it.id }.toSet())
+                again = emptySet()
             }, page0 = page,
             onEdit = { a, i -> page = i; editing = book.entries.firstOrNull { "b:${it.id}" == a.key } }) { preview = false }
         return
@@ -617,20 +615,20 @@ private fun PrintSetup(book: Book, store: PrintStore, c: Ios, initial: String?, 
                     color = c.sub, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
                 Row(Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text("刷る人 ${picked.size} / ${people.size}人", color = c.sub, fontSize = 13.sp, modifier = Modifier.weight(1f))
-                    TextButton(onClick = { setPicks(emptyMap()) }) { Text("送っていない人を全部チェック", fontSize = 13.sp) }
+                    TextButton(onClick = { onSave(book.mark(people.filter { send !in it.sent }.map { it.id }, send, skip = false)); again = emptySet() }) { Text("送っていない人を全部チェック", fontSize = 13.sp) }
                 }
-                if (people.any { mourn in it.labels } && send != mourn) Text("「喪中」の人は最初はチェックしません（手で付けられます）", color = c.sub, fontSize = 12.sp)
+                Text("チェックを外すと「送らない」の印が付き、次に開いても外れたままです（喪中・送付停止 など）", color = c.sub, fontSize = 12.sp)
                 if (people.isEmpty()) Hint(c, "この帳面に人がいません")
             }
             items(people, key = { it.id }) { e ->
                 val on = checked(e)
                 val sent = send in e.sent; val got = send in e.got
-                fun toggle() { setPicks(picks + (e.id to !on)) }
+                fun toggle() { if (sent) again = if (on) again - e.id else again + e.id else onSave(book.mark(listOf(e.id), send, skip = on)) }
                 Row(Modifier.fillMaxWidth().padding(vertical = 2.dp).clip(RoundedCornerShape(8.dp)).background(c.card)
                     .clickable { toggle() }.padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     Checkbox(on, { toggle() })
                     Column(Modifier.weight(1f)) {
-                        Text(e.name + if (mourn in e.labels && send != mourn) "（喪中）" else "", color = if (on) c.label else c.sub, fontSize = 15.sp)
+                        Text(e.name + if (send in e.skip) "（送らない）" else "", color = if (on) c.label else c.sub, fontSize = 15.sp)
                         val warn = e.atena().problems.joinToString("・")
                         if (warn.isNotEmpty()) Text("⚠ $warn", color = Color(0xFFFF9500), fontSize = 12.sp)
                     }
@@ -897,16 +895,17 @@ private fun ImportPane(rows: List<NengaRow>, books: List<Book>, c: Ios, onDismis
 @Composable
 private fun EntryLabel(book: Book, e: Book.Entry, l: String, c: Ios, onSave: (Book) -> Unit) {
     var open by remember { mutableStateOf(false) }
-    val sent = l in e.sent; val got = l in e.got
-    val color = when { sent -> c.blue; got -> Color(0xFF34C759); else -> Color.Transparent }
+    val sent = l in e.sent; val got = l in e.got; val skip = l in e.skip
+    val color = when { sent -> c.blue; got -> Color(0xFF34C759); skip -> Color(0xFF8E8E93); else -> Color.Transparent }
     Box {
-        Text(l + listOfNotNull("送✓".takeIf { sent }, "届✓".takeIf { got }).joinToString(" ", prefix = " ").trimEnd(),
+        Text(l + listOfNotNull("送✓".takeIf { sent }, "届✓".takeIf { got }, "送らない".takeIf { skip }).joinToString(" ", prefix = " ").trimEnd(),
             Modifier.clip(RoundedCornerShape(6.dp)).background(color).then(if (color == Color.Transparent) Modifier.border(1.dp, c.line, RoundedCornerShape(6.dp)) else Modifier)
                 .clickable { open = true }.padding(horizontal = 8.dp, vertical = 3.dp),
             color = if (color == Color.Transparent) c.label else Color.White, fontSize = 13.sp)
         DropdownMenu(open, { open = false }) {
             DropdownMenuItem(text = { Text((if (sent) "✓ " else "　") + "送った") }, onClick = { open = false; onSave(book.mark(listOf(e.id), l, sent = !sent)) })
             DropdownMenuItem(text = { Text((if (got) "✓ " else "　") + "届いた") }, onClick = { open = false; onSave(book.mark(listOf(e.id), l, got = !got)) })
+            DropdownMenuItem(text = { Text((if (skip) "✓ " else "　") + "送らない（刷るときに外す）") }, onClick = { open = false; onSave(book.mark(listOf(e.id), l, skip = !skip)) })
             DropdownMenuItem(text = { Text("「$l」を外す", color = Color(0xFFFF3B30)) }, onClick = { open = false; onSave(book.setLabel(listOf(e.id), l, false)) })
         }
     }

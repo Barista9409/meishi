@@ -70,6 +70,18 @@ class NengaTest {
         assertTrue(m.toJson().toString().contains("\"bookSent\":true"))
         val s = Sender(family = "見本")
         assertEquals(s, b.withSender(Book.BOOK, listOf("家族"), s).senderFor(Book.BOOK, listOf("家族")))
+        // 0.13 までの帳面を読むと「喪中」の人は帳面そのもの（年賀状）を送らない
+        val old = org.json.JSONObject(b.toJson().toString()).apply { remove("skipMarks") }
+        val r = Book.fromJson(old)
+        assertEquals(setOf(Book.BOOK), r.entries[2].skip)
+        assertEquals(listOf("b"), r.toPrint(Book.BOOK).map { it.id })
+        assertEquals(listOf("c"), r.toPrint("寒中見舞い").map { it.id })   // 寒中見舞いは別に送れる
+        // 送らないは送るものごと。外すと刷れる。書き出して読んでも同じ（喪中の人を外したままにしても戻らない）
+        val k = r.mark(listOf("c"), Book.BOOK, skip = false).mark(listOf("b"), "寒中見舞い", skip = true)
+        assertEquals(listOf("b", "c"), k.toPrint(Book.BOOK).map { it.id })
+        assertEquals(k, Book.fromJson(k.toJson()))
+        assertTrue(k.toJson().toString().contains("\"skip\":[\"寒中見舞い\"]"))
+        assertTrue(Book.Filter.SKIP.keep("寒中見舞い", k.entries[1]))
     }
 
     @Test fun legacyBooks() {

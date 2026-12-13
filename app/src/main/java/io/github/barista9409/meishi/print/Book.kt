@@ -45,6 +45,8 @@ data class Book(
         val sent: Set<String> = emptySet(),
         /** 届いたもの（ラベル。帳面そのものは BOOK） */
         val got: Set<String> = emptySet(),
+        /** 送らないもの（喪中・送付停止 など。ラベル。帳面そのものは BOOK）。刷るときに最初からチェックを外す */
+        val skip: Set<String> = emptySet(),
         /** 前の版から移したばかりで、名前・住所を連絡先からまだ写していない */
         val fill: Boolean = false,
     ) {
@@ -66,7 +68,9 @@ data class Book(
             put("postal", postal).put("address", JSONArray(address)).put("labels", JSONArray(labels))
             if (BOOK in sent) put("bookSent", true)
             if (BOOK in got) put("bookGot", true)
-            val s = sent - BOOK; val g = got - BOOK
+            if (BOOK in skip) put("bookSkip", true)
+            val s = sent - BOOK; val g = got - BOOK; val k = skip - BOOK
+            if (k.isNotEmpty()) put("skip", JSONArray(labels.filter { it in k } + k.filter { it !in labels }.sorted()))
             if (s.isNotEmpty()) put("sent", JSONArray(labels.filter { it in s } + s.filter { it !in labels }.sorted()))
             if (g.isNotEmpty()) put("got", JSONArray(labels.filter { it in g } + g.filter { it !in labels }.sorted()))
             if (fill) put("fill", true)
@@ -85,7 +89,8 @@ data class Book(
                     strings(e.optJSONArray("joint")), e.optString("company"), e.optString("department"), e.optBoolean("showOrg"),
                     e.optString("postal"), strings(e.optJSONArray("address")), strings(e.optJSONArray("labels")),
                     strings(e.optJSONArray("sent")).toSet() + listOfNotNull(BOOK.takeIf { e.optBoolean("bookSent") }),
-                    strings(e.optJSONArray("got")).toSet() + listOfNotNull(BOOK.takeIf { e.optBoolean("bookGot") }), e.optBoolean("fill"))
+                    strings(e.optJSONArray("got")).toSet() + listOfNotNull(BOOK.takeIf { e.optBoolean("bookGot") }),
+                    strings(e.optJSONArray("skip")).toSet() + listOfNotNull(BOOK.takeIf { e.optBoolean("bookSkip") }), e.optBoolean("fill"))
             }
 
             fun splitName(name: String): Pair<String, String> = name.trim().split(Regex("[ 　]+"), limit = 2).let { it[0] to it.getOrElse(1) { "" } }
@@ -107,7 +112,7 @@ data class Book(
 
     /** 刷る人：送るもの（帳面そのものかラベル）と絞り込むラベルが全部付いていて、外すラベルがどれも付いておらず、まだ送っていない人 */
     fun toPrint(send: String, filters: Collection<String> = emptyList(), exclude: Collection<String> = emptyList()): List<Entry> = entries.filter { e ->
-        (send == BOOK || send in e.labels) && filters.all { it in e.labels } && exclude.none { it in e.labels } && send !in e.sent
+        (send == BOOK || send in e.labels) && filters.all { it in e.labels } && exclude.none { it in e.labels } && send !in e.sent && send !in e.skip
     }
 
     private fun touch(list: List<Entry>, labels: List<String> = this.labels) = copy(entries = list, labels = labels, updatedAt = System.currentTimeMillis())
@@ -121,23 +126,24 @@ data class Book(
         when {
             e.id !in ids -> e
             on -> if (label in e.labels) e else e.copy(labels = e.labels + label)
-            else -> e.copy(labels = e.labels - label, sent = e.sent - label, got = e.got - label)
+            else -> e.copy(labels = e.labels - label, sent = e.sent - label, got = e.got - label, skip = e.skip - label)
         }
     }, if (on) (labels + label).distinct() else labels)
 
-    /** 送った・届いたを付ける・外す（付けるときはラベルも付ける） */
-    fun mark(ids: Collection<String>, label: String, sent: Boolean? = null, got: Boolean? = null): Book = touch(entries.map { e ->
+    /** 送った・届いた・送らないを付ける・外す（付けるときはラベルも付ける） */
+    fun mark(ids: Collection<String>, label: String, sent: Boolean? = null, got: Boolean? = null, skip: Boolean? = null): Book = touch(entries.map { e ->
         if (e.id !in ids) e else e.copy(
-            labels = if ((sent == true || got == true) && label != BOOK && label !in e.labels) e.labels + label else e.labels,
+            labels = if ((sent == true || got == true || skip == true) && label != BOOK && label !in e.labels) e.labels + label else e.labels,
             sent = when (sent) { true -> e.sent + label; false -> e.sent - label; null -> e.sent },
             got = when (got) { true -> e.got + label; false -> e.got - label; null -> e.got },
+            skip = when (skip) { true -> e.skip + label; false -> e.skip - label; null -> e.skip },
         )
     })
 
     fun renameLabel(old: String, new: String): Book {
         fun List<String>.r() = map { if (it == old) new else it }.distinct()
         fun Set<String>.r() = map { if (it == old) new else it }.toSet()
-        return copy(labels = labels.r(), entries = entries.map { it.copy(labels = it.labels.r(), sent = it.sent.r(), got = it.got.r()) },
+        return copy(labels = labels.r(), entries = entries.map { it.copy(labels = it.labels.r(), sent = it.sent.r(), got = it.got.r(), skip = it.skip.r()) },
             senders = senders.mapKeys { (k, _) -> k.split(SEP).r().let { senderKey(it.first(), it.drop(1)) } }, updatedAt = System.currentTimeMillis())
     }
 
@@ -151,10 +157,11 @@ data class Book(
 
     /** 一覧の絞り方（選んだラベルについて） */
     enum class Filter(val title: String) {
-        ALL("全員"), LEFT("まだ送っていない"), REPLY("届いたのに送っていない"), NOT_GOT("送ったのに届いていない");
+        ALL("全員"), LEFT("まだ送っていない"), REPLY("届いたのに送っていない"), NOT_GOT("送ったのに届いていない"), SKIP("送らない");
         fun keep(label: String, e: Entry) = (label == BOOK || label in e.labels) && when (this) {
             ALL -> true
-            LEFT -> label !in e.sent
+            LEFT -> label !in e.sent && label !in e.skip
+            SKIP -> label in e.skip
             REPLY -> label in e.got && label !in e.sent
             NOT_GOT -> label in e.sent && label !in e.got
         }
@@ -164,6 +171,7 @@ data class Book(
         .put("format", FORMAT).put("id", id).put("year", year).put("name", name).put("labels", JSONArray(labels))
         .put("senders", JSONObject().apply { senders.forEach { (k, s) -> put(k, senderJson(s)) } })
         .put("entries", JSONArray(entries.map { it.toJson() }))
+        .put("skipMarks", true)
         .put("updatedAt", updatedAt)
 
     /**
@@ -171,7 +179,7 @@ data class Book(
      * only を選べば、そのラベルのどれかが付いた人だけ
      */
     fun carryTo(keep: Collection<String>, only: Collection<String> = emptyList()): List<Entry> =
-        entries.filter { e -> only.isEmpty() || e.labels.any { it in only } }.map { e -> e.copy(id = newId(8), labels = e.labels.filter { it in keep }, sent = emptySet(), got = emptySet()) }
+        entries.filter { e -> only.isEmpty() || e.labels.any { it in only } }.map { e -> e.copy(id = newId(8), labels = e.labels.filter { it in keep }, sent = emptySet(), got = emptySet(), skip = emptySet()) }
 
     /**
      * 名前で同じ人を探して足す（いなければ新しく）。いる人は空の項目だけ埋め、ラベル・送った・届いたを足し合わせる
@@ -186,7 +194,7 @@ data class Book(
                 link = o.link.ifEmpty { e.link }, given = o.given.ifEmpty { e.given }, joint = o.joint.ifEmpty { e.joint },
                 company = o.company.ifEmpty { e.company }, department = o.department.ifEmpty { e.department },
                 postal = o.postal.ifEmpty { e.postal }, address = o.address.ifEmpty { e.address },
-                labels = (o.labels + e.labels).distinct(), sent = o.sent + e.sent, got = o.got + e.got,
+                labels = (o.labels + e.labels).distinct(), sent = o.sent + e.sent, got = o.got + e.got, skip = o.skip + e.skip,
             )
         }
         return touch(out, (labels + list.flatMap { it.labels }).distinct())
@@ -211,6 +219,14 @@ data class Book(
             address = strings(s.optJSONArray("address")), family = s.optString("family"), given = s.optString("given"), joint = strings(s.optJSONArray("joint")))
 
         fun fromJson(o: JSONObject): Book {
+            val b = read(o)
+            // 「送らない」の印がなかった帳面（0.13 まで）：「喪中」の人は、帳面そのものを送らないとして読む
+            return if (o.has("skipMarks")) b else b.copy(entries = b.entries.map { e ->
+                if ("喪中" in e.labels && BOOK !in e.sent) e.copy(skip = e.skip + BOOK) else e
+            })
+        }
+
+        private fun read(o: JSONObject): Book {
             if (o.has("kind")) return legacy(o)
             val arr = o.optJSONArray("entries") ?: JSONArray()
             val ss = o.optJSONObject("senders") ?: JSONObject()
@@ -257,6 +273,7 @@ data class Book(
                         company = r.company, department = r.department, showOrg = r.company.isNotBlank(), postal = r.postal,
                         address = listOf(r.address, r.building).filter { it.isNotBlank() }, labels = ls,
                         sent = if (m.sent) setOf(BOOK) else emptySet(), got = if (m.got) setOf(BOOK) else emptySet(),
+                        skip = if (m.mourn && !m.sent) setOf(BOOK) else emptySet(),   // 喪中の人には帳面そのもの（年賀状）を送らない
                     )
                 }
             }
