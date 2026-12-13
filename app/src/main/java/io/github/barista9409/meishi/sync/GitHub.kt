@@ -6,7 +6,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 /** GitHub の REST API（Git のデータを直接読み書きする）。同期に要る分だけ */
-class GitHub(private val repo: String, private val token: String) {
+class GitHub(private val repo: String, private val token: String, private val cacheDir: java.io.File? = null) {
     class HttpError(val code: Int, message: String) : Exception(message)
 
     data class Head(val branch: String, val commit: String, val tree: String)
@@ -41,6 +41,8 @@ class GitHub(private val repo: String, private val token: String) {
 
     private fun explain(code: Int, text: String): String {
         val msg = runCatching { JSONObject(text).optString("message") }.getOrNull().orEmpty()
+        if (code == 429 || (code == 403 && msg.contains("rate limit", true)))
+            return "GitHub の1時間に使える回数を超えました。1時間ほどで戻るので、そのあと同期します（鍵はそのままで大丈夫です）"
         return when (code) {
             401 -> "GitHub の鍵が正しくないか、期限が切れています"
             403 -> "GitHub の鍵に、このリポジトリの書き込みの許可がありません（$msg）"
@@ -80,7 +82,29 @@ class GitHub(private val repo: String, private val token: String) {
         return out
     }
 
+    /**
+     * 中身は sha で決まるので、小さいもの（連絡先などの JSON）は端末に控えて、同じものを二度取りに行かない
+     * （GitHub の1時間に使える回数を使い切らないように）
+     */
+    private fun cached(sha: String): java.io.File? = cacheDir?.let { java.io.File(it, sha) }
+
+    private fun keep(sha: String, bytes: ByteArray) {
+        val f = cached(sha) ?: return
+        if (bytes.size > CACHE_MAX_BYTES) return
+        runCatching {
+            f.parentFile?.let { d -> d.mkdirs(); if ((d.list()?.size ?: 0) > CACHE_MAX_FILES) d.listFiles()?.forEach { it.delete() } }
+            val tmp = java.io.File(f.path + ".tmp"); tmp.writeBytes(bytes); tmp.renameTo(f)
+        }
+    }
+
     fun blob(sha: String): ByteArray {
+        cached(sha)?.takeIf { it.isFile }?.let { f -> runCatching { return f.readBytes() } }
+        val bytes = fetchBlob(sha)
+        keep(sha, bytes)
+        return bytes
+    }
+
+    private fun fetchBlob(sha: String): ByteArray {
         val c = open("/git/blobs/$sha", "GET", "application/vnd.github.raw+json")
         try {
             val code = c.responseCode
@@ -101,7 +125,7 @@ class GitHub(private val repo: String, private val token: String) {
             val e = JSONObject().put("path", ch.path).put("mode", "100644").put("type", "blob")
             when {
                 ch.delete -> e.put("sha", JSONObject.NULL)
-                ch.content != null -> e.put("content", ch.content)
+                ch.content != null -> { e.put("content", ch.content); ch.content.toByteArray().let { b -> keep(blobSha(b), b) } }
                 else -> e.put("sha", ch.sha)
             }
             entries.put(e)
@@ -114,6 +138,8 @@ class GitHub(private val repo: String, private val token: String) {
     }
 
     companion object {
+        private const val CACHE_MAX_BYTES = 64 * 1024
+        private const val CACHE_MAX_FILES = 20_000
         /** Git が中身から付ける名前（blob の sha1）。送らずに変わったかを確かめるのに使う */
         fun blobSha(bytes: ByteArray): String {
             val md = java.security.MessageDigest.getInstance("SHA-1")

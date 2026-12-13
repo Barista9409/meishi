@@ -40,7 +40,7 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
             runCatching { io.github.barista9409.meishi.contacts.Labels(context).migrate() }
             val s = SyncSettings(context)
             if (!s.configured) return true
-            val gh = GitHub(s.repo, s.token)
+            val gh = GitHub(s.repo, s.token, java.io.File(context.cacheDir, "github-blobs"))
             val engine = SyncEngine(context)
             val start = System.currentTimeMillis()
             val total = SyncEngine.Round()
