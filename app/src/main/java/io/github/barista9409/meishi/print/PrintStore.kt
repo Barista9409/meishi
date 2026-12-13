@@ -26,6 +26,17 @@ class PrintStore(context: Context) {
         }.getOrDefault(emptyList())
         set(v) { p.edit().putString("senders", JSONArray(v.map(Book::senderJson)).toString()).apply() }
 
+    /** 刷る画面で手で付け外ししたチェック（帳面・送るものごと。id → チェック） */
+    fun picks(book: String, send: String): Map<String, Boolean> = runCatching {
+        val o = JSONObject(p.getString("picks:$book:$send", null) ?: return emptyMap())
+        o.keys().asSequence().associateWith { o.getBoolean(it) }
+    }.getOrDefault(emptyMap())
+
+    fun setPicks(book: String, send: String, m: Map<String, Boolean>) {
+        if (m.isEmpty()) p.edit().remove("picks:$book:$send").apply()
+        else p.edit().putString("picks:$book:$send", JSONObject(m as Map<*, *>).toString()).apply()
+    }
+
     /** 印刷のずれの直し（mm。右・下が +） */
     var offsetX: Float get() = p.getFloat("ox", 0f); set(v) { p.edit().putFloat("ox", v).apply() }
     var offsetY: Float get() = p.getFloat("oy", 0f); set(v) { p.edit().putFloat("oy", v).apply() }

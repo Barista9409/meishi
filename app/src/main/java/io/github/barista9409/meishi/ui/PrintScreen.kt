@@ -369,11 +369,10 @@ private fun BookScreen(book: Book, books: List<Book>, people: List<ContactsReade
                 }
             }
         }
-        val left = book.toPrint(sel ?: Book.BOOK).size
         Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             OutlinedButton(onClick = { adding = true }, modifier = Modifier.weight(1f)) { Text("＋ 人を足す") }
             Button(onClick = { printing = true }, enabled = book.entries.isNotEmpty(), modifier = Modifier.weight(1.4f)) {
-                Text("${book.sendName(sel ?: Book.BOOK)}を刷る（${left}枚）", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text("${book.sendName(sel ?: Book.BOOK)}を刷る", maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
     }
@@ -550,32 +549,34 @@ private fun LinkPane(book: Book, people: List<ContactsReader.Person>, c: Ios, on
 }
 
 /**
- * 刷る：送るラベル（年賀状 など）と、絞り込むラベル（家族 など。全部付いている人だけ）、外すラベル（喪中 など）を選ぶ。
- * 差出人は送るラベルと絞り込むラベルの組み合わせごとに覚える。刷る人を確かめて見本へ。刷り終わったら送るラベルに「送った」を付ける
+ * 刷る：前の画面で選んだもの（帳面そのもの＝全員か、ラベル）の人を並べ、送った・届いたを見せる。
+ * まだ送っていない人（そのラベルでなければ喪中の人を除く）に最初からチェック。チェックは手で外せ、端末に覚える。
+ * 差出人は登録した中から選ぶ。見本へ進み、刷り終わったらチェックした人に「送った」を付ける
  */
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 private fun PrintSetup(book: Book, store: PrintStore, c: Ios, initial: String?, onSave: (Book) -> Unit, onBack: () -> Unit) {
     BackHandler(onBack = onBack)
-    // 送るもの：帳面そのもの（年賀状の帳面なら年賀状）か、ラベル（寒中見舞い など）
-    val choices = listOf(Book.BOOK) + book.allLabels
-    var send by rememberSaveable { mutableStateOf(initial?.takeIf { it in choices } ?: Book.BOOK) }
-    var filters by remember { mutableStateOf(setOf<String>()) }
-    // 外すラベル：最初は「喪中」があれば選んでおく（外せる）
-    var exclude by remember { mutableStateOf(choices.filter { it == "喪中" && it != send }.toSet()) }
-    var off by remember { mutableStateOf(setOf<String>()) }
-    var senderEdit by remember { mutableStateOf<Sender?>(null) }   // 直す差出人（新しく足すときは空の Sender）
+    val send = initial?.takeIf { it in book.allLabels } ?: Book.BOOK
+    val filters = emptySet<String>()
+    var senderEdit by remember { mutableStateOf<Sender?>(null) }   // 直す差出人
     var senderNew by remember { mutableStateOf(false) }
     var saved by remember { mutableStateOf(store.senders) }
     fun putSaved(list: List<Sender>) { val l = list.distinct().filter { it != Sender() }; store.senders = l; saved = l }
     var preview by remember { mutableStateOf(false) }
     var page by rememberSaveable { mutableIntStateOf(0) }
     var editing by remember { mutableStateOf<Book.Entry?>(null) }
+    // 手で付け外ししたチェック（id → チェック）。端末に覚える
+    var picks by remember(book.id, send) { mutableStateOf(store.picks(book.id, send)) }
+    fun setPicks(m: Map<String, Boolean>) { picks = m; store.setPicks(book.id, send, m) }
     val sender = book.senderFor(send, filters) ?: book.senders.entries.firstOrNull { it.key.startsWith(send.ifEmpty { "*" }) }?.value ?: store.sender
-    val targets = book.toPrint(send, filters, exclude)
-    val picked = targets.filter { it.id !in off }
+    val people = book.entries.filter { send == Book.BOOK || send in it.labels }
+    val mourn = "喪中"
+    fun default(e: Book.Entry) = send !in e.sent && (send == mourn || mourn !in e.labels)
+    fun checked(e: Book.Entry) = picks[e.id] ?: default(e)
+    val picked = people.filter(::checked)
     val printList = picked.map { it.atena() }
-    val title = "${book.year}年 " + (listOf(book.sendName(send)) + filters.sorted()).joinToString("・")
+    val title = "${book.year}年 ${book.sendName(send)}"
 
     editing?.let { e ->
         // 見本から宛名を直す（帳面に保存）
@@ -586,70 +587,62 @@ private fun PrintSetup(book: Book, store: PrintStore, c: Ios, initial: String?, 
     }
     if (preview && printList.isNotEmpty()) {
         PreviewPane(printList, store, sender, title, c, "刷り終わったら：この${printList.size}人の「${book.sendName(send)}」に「送った」を付ける",
-            onMarkSent = { onSave(book.withSender(send, filters, sender).mark(picked.map { it.id }, send, sent = true)) }, page0 = page,
+            onMarkSent = {
+                onSave(book.withSender(send, filters, sender).mark(picked.map { it.id }, send, sent = true))
+                setPicks(picks - picked.map { it.id }.toSet())
+            }, page0 = page,
             onEdit = { a, i -> page = i; editing = book.entries.firstOrNull { "b:${it.id}" == a.key } }) { preview = false }
         return
     }
     Column(Modifier.fillMaxSize().background(c.grouped).statusBarsPadding().navigationBarsPadding()) {
         Row(Modifier.fillMaxWidth().padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
             TextButton(onClick = onBack) { Text("< 戻る") }
-            Text("刷る", Modifier.weight(1f), textAlign = TextAlign.Center, color = c.label, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+            Text("$title を刷る", Modifier.weight(1f), textAlign = TextAlign.Center, color = c.label, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.width(72.dp))
         }
         LazyColumn(Modifier.weight(1f).padding(horizontal = 16.dp)) {
             item {
-                Text("送るもの（刷ったあと、これに「送った」を付けます）", color = c.sub, fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp, bottom = 4.dp))
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    choices.forEach { l -> FilterChip(send == l, onClick = { send = l; filters = filters - l; exclude = exclude - l; off = emptySet() },
-                        label = { Text(book.sendName(l) + (if (l == Book.BOOK) "（全員）" else "") + " ${book.toPrint(l).size}") }) }
-                }
-                val others = book.allLabels.filter { it != send }
-                if (others.isNotEmpty()) {
-                    Text("絞り込む（全部付いている人だけ）", color = c.sub, fontSize = 13.sp, modifier = Modifier.padding(top = 12.dp, bottom = 4.dp))
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        others.forEach { l -> FilterChip(l in filters, onClick = { filters = if (l in filters) filters - l else filters + l; exclude = exclude - l; off = emptySet() }, label = { Text(l) }) }
-                    }
-                    Text("外す（どれかが付いている人は刷らない）", color = c.sub, fontSize = 13.sp, modifier = Modifier.padding(top = 12.dp, bottom = 4.dp))
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        others.forEach { l -> FilterChip(l in exclude, onClick = { exclude = if (l in exclude) exclude - l else exclude + l; filters = filters - l; off = emptySet() }, label = { Text(l) }) }
-                    }
-                }
-                Text("差出人（$title）", color = c.sub, fontSize = 13.sp, modifier = Modifier.padding(top = 12.dp, bottom = 4.dp))
-                // 登録した差出人と、この帳面で使った差出人から選ぶ
+                // 差出人：登録した差出人から選ぶ
                 val options = (saved + book.senders.values + sender).distinct().filter { it != Sender() }
-                if (options.size > 1 || options.isNotEmpty() && sender !in options) {
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        options.forEach { o -> FilterChip(o == sender, onClick = { onSave(book.withSender(send, filters, o)) }, label = { Text(senderLabel(o, options)) }) }
-                    }
+                Row(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("差出人", color = c.sub, fontSize = 13.sp, modifier = Modifier.weight(1f))
+                    TextButton(onClick = { senderEdit = sender }) { Text("直す", fontSize = 13.sp) }
+                    TextButton(onClick = { senderNew = true }) { Text("＋ 足す", fontSize = 13.sp) }
                 }
-                val from = listOf(sender.family, sender.given).filter { it.isNotBlank() }.joinToString(" ")
-                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(c.card).clickable { senderEdit = sender }.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text(if (from.isBlank()) "まだ決めていません" else from + if (sender.joint.isNotEmpty()) "・" + sender.joint.joinToString("・") else "", color = c.label)
-                        Text(if (!sender.show) "はがきには入れない" else (listOf(sender.postal.takeIf { it.isNotBlank() }?.let { "〒$it" }) + sender.address).filterNotNull().joinToString(" "),
-                            color = c.sub, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    }
-                    Text("直す", color = c.blue)
+                if (options.isEmpty()) Hint(c, "差出人がまだありません。「＋ 足す」で登録します")
+                else FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    options.forEach { o -> FilterChip(o == sender, onClick = { onSave(book.withSender(send, filters, o)) }, label = { Text(senderLabel(o, options)) }) }
                 }
-                TextButton(onClick = { senderNew = true }) { Text("＋ 差出人を足す（夫婦・家族・仕事用 など）") }
-                Text("刷る人（${picked.size}人。まだ「送った」が付いていない人）", color = c.sub, fontSize = 13.sp, modifier = Modifier.padding(top = 12.dp, bottom = 4.dp))
-                if (targets.isEmpty()) Hint(c, "刷る人がいません")
+                if (sender != Sender()) Text(if (!sender.show) "はがきには入れない" else (listOf(sender.postal.takeIf { it.isNotBlank() }?.let { "〒$it" }) + sender.address).filterNotNull().joinToString(" "),
+                    color = c.sub, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
+                Row(Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("刷る人 ${picked.size} / ${people.size}人", color = c.sub, fontSize = 13.sp, modifier = Modifier.weight(1f))
+                    TextButton(onClick = { setPicks(emptyMap()) }) { Text("送っていない人を全部チェック", fontSize = 13.sp) }
+                }
+                if (people.any { mourn in it.labels } && send != mourn) Text("「喪中」の人は最初はチェックしません（手で付けられます）", color = c.sub, fontSize = 12.sp)
+                if (people.isEmpty()) Hint(c, "この帳面に人がいません")
             }
-            items(targets, key = { it.id }) { e ->
-                val on = e.id !in off
+            items(people, key = { it.id }) { e ->
+                val on = checked(e)
+                val sent = send in e.sent; val got = send in e.got
+                fun toggle() { setPicks(picks + (e.id to !on)) }
                 Row(Modifier.fillMaxWidth().padding(vertical = 2.dp).clip(RoundedCornerShape(8.dp)).background(c.card)
-                    .clickable { off = if (on) off + e.id else off - e.id }.padding(horizontal = 8.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(on, { off = if (on) off + e.id else off - e.id })
+                    .clickable { toggle() }.padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(on, { toggle() })
                     Column(Modifier.weight(1f)) {
-                        Text(e.name, color = if (on) c.label else c.sub, fontSize = 15.sp)
+                        Text(e.name + if (mourn in e.labels && send != mourn) "（喪中）" else "", color = if (on) c.label else c.sub, fontSize = 15.sp)
                         val warn = e.atena().problems.joinToString("・")
                         if (warn.isNotEmpty()) Text("⚠ $warn", color = Color(0xFFFF9500), fontSize = 12.sp)
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Mark("送った", sent, c.blue, c) { onSave(book.mark(listOf(e.id), send, sent = !sent)) }
+                        Mark("届いた", got, Color(0xFF34C759), c) { onSave(book.mark(listOf(e.id), send, got = !got)) }
                     }
                 }
             }
         }
-        Button(onClick = { onSave(book.withSender(send, filters, sender)); store.sender = sender; if (sender !in saved) putSaved(saved + sender); preview = true }, enabled = printList.isNotEmpty(),
-            modifier = Modifier.fillMaxWidth().padding(16.dp)) { Text("見本を見る（${printList.size}枚）") }
+        Button(onClick = { onSave(book.withSender(send, filters, sender)); store.sender = sender; if (sender !in saved && sender != Sender()) putSaved(saved + sender); preview = true },
+            enabled = printList.isNotEmpty(), modifier = Modifier.fillMaxWidth().padding(16.dp)) { Text("見本を見る（${printList.size}枚）") }
     }
     senderEdit?.let { old ->
         SenderDialog(old, "「$title」で刷るはがきの差出人。登録した差出人も直ります", c, onDismiss = { senderEdit = null },
