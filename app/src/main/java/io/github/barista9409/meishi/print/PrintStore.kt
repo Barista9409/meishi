@@ -26,6 +26,10 @@ class PrintStore(context: Context) {
         }.getOrDefault(emptyList())
         set(v) { p.edit().putString("senders", JSONArray(v.map(Book::senderJson)).toString()).apply() }
 
+    /** ラベルを選んで刷るとき、帳面そのものではなくラベルとして別に送るか（帳面・ラベルごと） */
+    fun sendAsLabel(book: String, label: String): Boolean = p.getBoolean("aslabel:$book:$label", false)
+    fun setSendAsLabel(book: String, label: String, on: Boolean) { p.edit().putBoolean("aslabel:$book:$label", on).apply() }
+
     /** 印刷のずれの直し（mm。右・下が +） */
     var offsetX: Float get() = p.getFloat("ox", 0f); set(v) { p.edit().putFloat("ox", v).apply() }
     var offsetY: Float get() = p.getFloat("oy", 0f); set(v) { p.edit().putFloat("oy", v).apply() }

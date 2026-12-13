@@ -308,7 +308,10 @@ private fun BookScreen(book: Book, books: List<Book>, people: List<ContactsReade
         return
     }
 
-    val list = book.entries.filter { e -> filter.keep(sel ?: Book.BOOK, e) }
+    // ラベルを選んだとき、ふつうは帳面そのもの（年賀状）の印で絞る。「別に送る」にしたラベル（寒中見舞い など）はそのラベルの印で
+    val markOf = sel?.takeIf { store.sendAsLabel(book.id, it) } ?: Book.BOOK
+    fun keep(f: Book.Filter, e: Book.Entry) = (sel == null || sel in e.labels) && f.keep(markOf, e)
+    val list = book.entries.filter { e -> keep(filter, e) }
     Column(Modifier.fillMaxSize().background(c.bg).statusBarsPadding()) {
         Row(Modifier.fillMaxWidth().height(44.dp), verticalAlignment = Alignment.CenterVertically) {
             Row(Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClick = onBack).padding(horizontal = 8.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -336,10 +339,10 @@ private fun BookScreen(book: Book, books: List<Book>, people: List<ContactsReade
             labels.forEach { l -> Pill("$l ${book.entries.count { l in it.labels }}", sel == l, c) { sel = l; filter = Book.Filter.ALL } }
             Pill("＋ ラベル", false, c) { newLabelFor = emptyList() }
         }
-        (sel ?: Book.BOOK).let { l ->
+        markOf.let { l ->
             Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Book.Filter.entries.forEach { f ->
-                    val n = book.entries.count { f.keep(l, it) }
+                    val n = book.entries.count { keep(f, it) }
                     if (f == Book.Filter.ALL || n > 0 || filter == f) Pill((if (f == Book.Filter.ALL) "" else "${book.sendName(l)}：") + "${f.title} $n", filter == f, c) { filter = f }
                 }
             }
@@ -373,7 +376,7 @@ private fun BookScreen(book: Book, books: List<Book>, people: List<ContactsReade
         Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             OutlinedButton(onClick = { adding = true }, modifier = Modifier.weight(1f)) { Text("＋ 人を足す") }
             Button(onClick = { printing = true }, enabled = book.entries.isNotEmpty(), modifier = Modifier.weight(1.4f)) {
-                Text("${book.sendName(sel ?: Book.BOOK)}を刷る", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(if (sel == null) "${book.sendName(Book.BOOK)}を刷る" else "${sel}の人を刷る", maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
     }
@@ -558,8 +561,12 @@ private fun LinkPane(book: Book, people: List<ContactsReader.Person>, c: Ios, on
 @Composable
 private fun PrintSetup(book: Book, store: PrintStore, c: Ios, initial: String?, onSave: (Book) -> Unit, onBack: () -> Unit) {
     BackHandler(onBack = onBack)
-    val send = initial?.takeIf { it in book.allLabels } ?: Book.BOOK
-    val filters = emptySet<String>()
+    // ラベルを選んで来たとき：ふつうは帳面そのもの（年賀状）をそのラベルの人に送る（送った・送らないは年賀状に付く）。
+    // 寒中見舞いのように別に送るものなら「別に送る」に切り替える（帳面とラベルごとに覚える）
+    val group = initial?.takeIf { it in book.allLabels }
+    var asLabel by remember(book.id, group) { mutableStateOf(group != null && store.sendAsLabel(book.id, group)) }
+    val send = if (asLabel && group != null) group else Book.BOOK
+    val filters = if (!asLabel && group != null) setOf(group) else emptySet()
     var senderEdit by remember { mutableStateOf<Sender?>(null) }   // 直す差出人
     var senderNew by remember { mutableStateOf(false) }
     var saved by remember { mutableStateOf(store.senders) }
@@ -570,11 +577,11 @@ private fun PrintSetup(book: Book, store: PrintStore, c: Ios, initial: String?, 
     // 送った人をもう一度刷るとき（この画面のあいだだけ）
     var again by remember(book.id, send) { mutableStateOf(setOf<String>()) }
     val sender = book.senderFor(send, filters) ?: book.senders.entries.firstOrNull { it.key.startsWith(send.ifEmpty { "*" }) }?.value ?: store.sender
-    val people = book.entries.filter { send == Book.BOOK || send in it.labels }
+    val people = book.entries.filter { (send == Book.BOOK || send in it.labels) && filters.all { f -> f in it.labels } }
     fun checked(e: Book.Entry) = if (send in e.sent) e.id in again else send !in e.skip
     val picked = people.filter(::checked)
     val printList = picked.map { it.atena() }
-    val title = "${book.year}年 ${book.sendName(send)}"
+    val title = "${book.year}年 ${book.sendName(send)}" + if (filters.isNotEmpty()) "（${filters.joinToString("・")}の人）" else ""
 
     editing?.let { e ->
         // 見本から宛名を直す（帳面に保存）
@@ -600,6 +607,17 @@ private fun PrintSetup(book: Book, store: PrintStore, c: Ios, initial: String?, 
         }
         LazyColumn(Modifier.weight(1f).padding(horizontal = 16.dp)) {
             item {
+                if (group != null) {
+                    Text("送るもの", color = c.sub, fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp, bottom = 4.dp))
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        FilterChip(!asLabel, onClick = { asLabel = false; store.setSendAsLabel(book.id, group, false) },
+                            label = { Text("${book.sendName(Book.BOOK)}（${group}の人）") })
+                        FilterChip(asLabel, onClick = { asLabel = true; store.setSendAsLabel(book.id, group, true) },
+                            label = { Text("「$group」として別に送る") })
+                    }
+                    Text(if (asLabel) "寒中見舞いなど、${book.sendName(Book.BOOK)}とは別に送るとき。送った・送らないは「$group」に付きます"
+                        else "送った・送らないは「${book.sendName(Book.BOOK)}」に付きます（ほかの画面と同じ印）", color = c.sub, fontSize = 12.sp)
+                }
                 // 差出人：登録した差出人から選ぶ
                 val options = (saved + book.senders.values + sender).distinct().filter { it != Sender() }
                 Row(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
