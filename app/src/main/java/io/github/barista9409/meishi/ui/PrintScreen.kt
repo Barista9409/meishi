@@ -457,7 +457,9 @@ private fun LinkPane(book: Book, people: List<ContactsReader.Person>, c: Ios, on
     var acc by remember { mutableStateOf(accounts.firstOrNull { it.type == io.github.barista9409.meishi.contacts.ContactsSync.GOOGLE } ?: accounts.firstOrNull()) }
     var picked by remember { mutableStateOf(setOf<String>()) }
     var busy by remember { mutableStateOf(false) }
+    val listState = androidx.compose.foundation.lazy.rememberLazyListState()
     fun run(msg: String, work: () -> Book) {
+        if (busy) return
         busy = true
         scope.launch {
             val r = withContext(Dispatchers.IO) { runCatching { work() }.getOrNull() }
@@ -481,8 +483,10 @@ private fun LinkPane(book: Book, people: List<ContactsReader.Person>, c: Ios, on
             Spacer(Modifier.width(72.dp))
         }
         val g = groups
-        if (g == null || busy) { Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }; return@Column }
-        LazyColumn(Modifier.weight(1f).padding(horizontal = 16.dp)) {
+        if (g == null) { Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }; return@Column }
+        // 反映している間も一覧は出したまま（いまの位置を保つ）。上に細い進み具合だけ出す
+        if (busy) LinearProgressIndicator(Modifier.fillMaxWidth()) else Spacer(Modifier.height(4.dp))
+        LazyColumn(Modifier.weight(1f).padding(horizontal = 16.dp), state = listState) {
             item {
                 Text("同じ ${g.same.size}人・違う ${g.differ.size}人・連絡先にない ${g.missing.size}人" + if (g.cards > 0) "（名刺の人 ${g.cards}人は比べていません）" else "",
                     color = c.sub, fontSize = 13.sp, modifier = Modifier.padding(vertical = 8.dp))
