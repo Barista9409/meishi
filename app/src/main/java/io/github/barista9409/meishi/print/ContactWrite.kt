@@ -44,17 +44,28 @@ object ContactWrite {
             Organization.COMPANY to after.company.ifBlank { null }, Organization.DEPARTMENT to after.department.ifBlank { null }))
         if (after.postal != before.postal || after.address != before.address) {
             // 宛名に使っていた住所（自宅を先に）を直す。なければ自宅として足す
-            val rowsAll = rows(StructuredPostal.CONTENT_ITEM_TYPE)
-            val home = mutableListOf<Long>()
-            cr.query(Data.CONTENT_URI, arrayOf(Data._ID), "${Data.MIMETYPE} = ? AND ${Data.RAW_CONTACT_ID} IN (${raws.joinToString(",")}) AND ${Data.DATA2} = ${StructuredPostal.TYPE_HOME}",
-                arrayOf(StructuredPostal.CONTENT_ITEM_TYPE), null)?.use { c -> while (c.moveToNext()) home += c.getLong(0) }
-            val target = listOf(home.firstOrNull() ?: rowsAll.firstOrNull()?.second ?: -1L)
+            // (raw, data ID, 種類, 住所の文)
+            val all = buildList {
+                cr.query(Data.CONTENT_URI, arrayOf(Data.RAW_CONTACT_ID, Data._ID, Data.DATA2, StructuredPostal.FORMATTED_ADDRESS),
+                    "${Data.MIMETYPE} = ? AND ${Data.RAW_CONTACT_ID} IN (${raws.joinToString(",")})", arrayOf(StructuredPostal.CONTENT_ITEM_TYPE), null)?.use { c ->
+                    while (c.moveToNext()) add(listOf(c.getLong(0), c.getLong(1), c.getInt(2), c.getString(3).orEmpty()))
+                }
+            }
+            val first = all.firstOrNull { it[2] == StructuredPostal.TYPE_HOME } ?: all.firstOrNull()
+            // 同じ人がアカウントごとにいる（中身をそろえるアカウントなど）ときは、同じ住所をどのアカウントでもまとめて直す
+            val target = if (first == null) emptyList() else all.filter { it == first || io.github.barista9409.meishi.contacts.ContactsReader.sameText(it[3] as String, first[3] as String) }
+                .distinctBy { it[0] }.map { it[1] as Long }
             val street = after.address.filter { it.isNotBlank() }.joinToString(" ")
-            put(StructuredPostal.CONTENT_ITEM_TYPE, mapOf(
+            val values = mapOf(
                 StructuredPostal.FORMATTED_ADDRESS to null, StructuredPostal.REGION to null, StructuredPostal.CITY to null, StructuredPostal.NEIGHBORHOOD to null,
                 StructuredPostal.STREET to street, StructuredPostal.POSTCODE to Atena.digits(after.postal).ifEmpty { null },
-                StructuredPostal.TYPE to (if (target.first() == -1L) StructuredPostal.TYPE_HOME.toString() else null),
-            ).filterNot { it.key == StructuredPostal.TYPE && it.value == null }, only = target.takeIf { it.first() != -1L })
+            )
+            if (target.isNotEmpty()) put(StructuredPostal.CONTENT_ITEM_TYPE, values, only = target)
+            // 住所がなければ、どのアカウントにも自宅として足す
+            else raws.forEach { raw ->
+                ops += ContentProviderOperation.newInsert(Data.CONTENT_URI).withValue(Data.RAW_CONTACT_ID, raw).withValue(Data.MIMETYPE, StructuredPostal.CONTENT_ITEM_TYPE)
+                    .withValue(StructuredPostal.TYPE, StructuredPostal.TYPE_HOME).apply { values.forEach { (k, v) -> withValue(k, v) } }.build()
+            }
         }
         if (ops.isEmpty()) return true
         cr.applyBatch(ContactsContract.AUTHORITY, ops)
