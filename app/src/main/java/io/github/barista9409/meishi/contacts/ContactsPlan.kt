@@ -39,6 +39,22 @@ object ContactsPlan {
         }
     }
 
+    /**
+     * 中身の要点（名前・よみ・所属先・電話の数字・メール・住所の字・ラベル・メモ）。
+     * 種類の名前や改行など、書き方をそろえただけの違いは同じとみなす
+     */
+    fun gist(d: ContactData): String {
+        fun t(v: String) = java.text.Normalizer.normalize(v, java.text.Normalizer.Form.NFKC).lowercase().filter { it.isLetterOrDigit() }
+        return listOf(
+            t(d.familyName), t(d.givenName), t(d.name), t(d.familyNameKana), t(d.givenNameKana),
+            d.organizations.map { t(it.company + it.department + it.title) }.sorted().joinToString(","),
+            d.phones.map { it.value.filter(Char::isDigit) }.sorted().joinToString(","),
+            d.emails.map { it.value.trim().lowercase() }.sorted().joinToString(","),
+            d.addresses.map { t(it.formatted.ifBlank { it.region + it.city + it.street }) }.sorted().joinToString(","),
+            d.groups.sorted().joinToString(","), t(d.note),
+        ).joinToString("\n")
+    }
+
     /** 一度に消す数がこれ以上なら、本人に通知で確かめてから消す */
     const val CONFIRM_DELETES = 1
 }

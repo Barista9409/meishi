@@ -443,10 +443,11 @@ fun ContactsScreen(onOpen: (Long) -> Unit, onOpenCard: (String) -> Unit, onSetti
         // GitHub で消された・端末から消えた連絡先の確かめ待ち（通知を見逃しても、一覧のいちばん上で選べる）
         var pendingDel by remember { mutableStateOf<List<Pair<String, String>>>(emptyList()) }
         var vanishedDel by remember { mutableStateOf<List<Pair<String, String>>>(emptyList()) }
+        var heldEdits by remember { mutableStateOf<List<io.github.barista9409.meishi.contacts.ContactsRepoSync.Held>>(emptyList()) }
         var askVersion by remember { mutableIntStateOf(0) }
         LaunchedEffect(people, askVersion) {
             withContext(Dispatchers.IO) {
-                runCatching { io.github.barista9409.meishi.contacts.ContactsRepoSync(ctx).let { pendingDel = it.pending(); vanishedDel = it.vanishedPending() } }
+                runCatching { io.github.barista9409.meishi.contacts.ContactsRepoSync(ctx).let { pendingDel = it.pending(); vanishedDel = it.vanishedPending(); heldEdits = it.editsPending() } }
             }
         }
         SyncPullBox(Modifier.fillMaxSize(), onReload = { reload(); askVersion++ }) {
@@ -462,6 +463,20 @@ fun ContactsScreen(onOpen: (Long) -> Unit, onOpenCard: (String) -> Unit, onSetti
                             io.github.barista9409.meishi.contacts.ContactsRepoSync(ctx).approvePending(); pendingDel = emptyList()
                             io.github.barista9409.meishi.sync.SyncWorker.runNow(ctx)
                             Toast.makeText(ctx, "消しています。「最近の変更」から戻せます", Toast.LENGTH_SHORT).show()
+                        })
+                }
+                if (heldEdits.isNotEmpty() && members == null) item(key = "ask_edits") {
+                    Confirm(c, "端末で ${heldEdits.size} 件の連絡先がまとめて変わりました",
+                        "GitHub（AI が整理した中身）にはまだ送っていません。心当たりがなければ「GitHub の中身に戻す」を選んでください", heldEdits.map { it.name },
+                        "GitHub の中身に戻す", {
+                            io.github.barista9409.meishi.contacts.ContactsRepoSync(ctx).restoreEdits(); heldEdits = emptyList()
+                            io.github.barista9409.meishi.sync.SyncWorker.runNow(ctx)
+                            Toast.makeText(ctx, "次の同期で GitHub の中身に戻します。「最近の変更」から戻せます", Toast.LENGTH_SHORT).show()
+                        },
+                        "GitHub に送る", {
+                            io.github.barista9409.meishi.contacts.ContactsRepoSync(ctx).approveEdits(); heldEdits = emptyList()
+                            io.github.barista9409.meishi.sync.SyncWorker.runNow(ctx)
+                            Toast.makeText(ctx, "次の同期で GitHub に送ります", Toast.LENGTH_SHORT).show()
                         })
                 }
                 if (vanishedDel.isNotEmpty() && members == null) item(key = "ask_vanished") {

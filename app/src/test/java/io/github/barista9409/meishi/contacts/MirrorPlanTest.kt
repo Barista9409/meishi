@@ -138,3 +138,18 @@ class TidyChangesTest {
         assertEquals(listOf("a.json:2", "c.json:null"), out.map { it.path + ":" + it.content })
     }
 }
+
+class GistTest {
+    @Test fun formattingOnlyIsSame() {
+        val a = ContactData("a", familyName = "見本", givenName = "太郎", phones = listOf(ContactData.Typed("090-0000-0000", "custom")),
+            addresses = listOf(ContactData.Address(formatted = "見本町1-2\n", type = "home")))
+        val b = a.copy(phones = listOf(ContactData.Typed("09000000000", "other")), addresses = listOf(ContactData.Address(formatted = "見本町１－２", type = "home")))
+        assertEquals(ContactsPlan.gist(a), ContactsPlan.gist(b))
+    }
+
+    @Test fun realChangeDiffers() {
+        val a = ContactData("a", familyName = "見本", givenName = "太郎", groups = listOf("美術"))
+        assertTrue(ContactsPlan.gist(a) != ContactsPlan.gist(a.copy(familyName = "見本太郎", givenName = "")))
+        assertTrue(ContactsPlan.gist(a) != ContactsPlan.gist(a.copy(groups = listOf("見本のラベル"))))
+    }
+}

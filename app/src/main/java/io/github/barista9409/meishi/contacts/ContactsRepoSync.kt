@@ -39,6 +39,8 @@ class ContactsRepoSync(private val context: Context) {
         val deletedNames: MutableList<String> = mutableListOf(),
         /** 端末から消えたが、たくさんなので GitHub には残して確かめ待ちにした数 */
         var vanishedHeld: Int = 0,
+        /** 端末側でまとめて変わったので、送らずに確かめ待ちにした数 */
+        var editsHeld: Int = 0,
         /** 消した Google のラベルの数（アカウントごと） */
         var googleLabelsDeleted: Int = 0,
     )
@@ -227,7 +229,35 @@ class ContactsRepoSync(private val context: Context) {
             }
         }
 
+        // 端末側だけで、一度にたくさんの連絡先の中身が大きく変わったとき（Google の同期で古い中身に戻った など）は、
+        // GitHub へ送らずに止めて本人に選んでもらう（AI が整理した中身を、知らないうちに上書きしないため）
+        val editsOk = prefs.getStringSet(EDITS_OK, emptySet())!!
+        val hold: Set<String> = run {
+            val cand = ids.filter { id ->
+                val a = actions[id]
+                state[id] != null && remote[id] != null && id !in editsOk && (a == ContactsPlan.Action.PUSH ||
+                    (a == ContactsPlan.Action.BOTH && fetched[id]?.let { it.updatedAt <= devs[id]!!.data.updatedAt } == true))
+            }
+            if (cand.size < EDIT_CONFIRM) return@run emptySet()
+            val edits = cand.filter { id ->
+                val rd = fetched[id] ?: runCatching { ContactData.fromJson(JSONObject(gh.blob(remote[id]!!.sha).toString(Charsets.UTF_8)), id) }.getOrNull()
+                rd != null && ContactsPlan.gist(rd) != ContactsPlan.gist(devs[id]!!.data)
+            }
+            if (edits.size >= EDIT_CONFIRM) edits.toSet() else emptySet()
+        }
+        if (hold.isNotEmpty()) {
+            val before = editsPending().map { it.id }.toSet()
+            saveEdits(hold.map { Held(it, devs[it]!!.data.displayName, devs[it]!!.dev.key, devs[it]!!.raw.rawId, devs[it]!!.dev.folder) })
+            if (before != hold) notify(NOTIFY_EDITS, "端末で連絡先が ${hold.size} 件、まとめて変わりました",
+                "GitHub にはまだ送っていません。タップして、GitHub の中身に戻すか、GitHub に送るかを選んでください")
+            r.editsHeld = hold.size
+        } else if (editsPending().isNotEmpty()) {
+            saveEdits(emptyList()); NotificationManagerCompat.from(context).cancel(NOTIFY_EDITS)
+        }
+        if (editsOk.isNotEmpty()) prefs.edit().putStringSet(EDITS_OK, editsOk - ids.filter { actions[it] == ContactsPlan.Action.PUSH || actions[it] == ContactsPlan.Action.BOTH }.toSet()).apply()
+
         for (id in ids) {
+            if (id in hold) continue
             val known = state[id]
             try { when (actions[id]!!) {
                 ContactsPlan.Action.NONE -> { val d = devs[id]!!; state[id] = ContactsPlan.Known(d.raw.rawId, d.dev.key, remote[id]!!.sha, remote[id]!!.folder) }
@@ -441,6 +471,40 @@ class ContactsRepoSync(private val context: Context) {
         NotificationManagerCompat.from(context).cancel(NOTIFY_ID)
     }
 
+    // ---- 端末側でまとめて変わったもの（GitHub へはまだ送っていない） ----
+
+    data class Held(val id: String, val name: String, val key: String, val raw: Long, val folder: String)
+
+    fun editsPending(): List<Held> = runCatching {
+        val a = JSONArray(prefs.getString(EDITS, "[]"))
+        (0 until a.length()).map { a.getJSONObject(it).let { o -> Held(o.getString("id"), o.getString("name"), o.getString("key"), o.getLong("raw"), o.getString("folder")) } }
+    }.getOrDefault(emptyList())
+
+    private fun saveEdits(list: List<Held>) {
+        prefs.edit().putString(EDITS, JSONArray().apply {
+            list.forEach { put(JSONObject().put("id", it.id).put("name", it.name).put("key", it.key).put("raw", it.raw).put("folder", it.folder)) }
+        }.toString()).apply()
+    }
+
+    /** 本人が「GitHub に送る」を選んだ：次の同期で端末の中身を送る */
+    fun approveEdits() {
+        val ids = editsPending().map { it.id }.toSet()
+        prefs.edit().putStringSet(EDITS_OK, prefs.getStringSet(EDITS_OK, emptySet())!! + ids).apply()
+        saveEdits(emptyList())
+        NotificationManagerCompat.from(context).cancel(NOTIFY_EDITS)
+    }
+
+    /** 本人が「GitHub の中身に戻す」を選んだ：次の同期で GitHub の中身を端末に入れる（変える前は「最近の変更」に残る） */
+    fun restoreEdits() {
+        val held = editsPending()
+        val s = loadState()
+        // 端末の今の中身を「前回のもの」とし、GitHub のほうを「変わった」ことにすると、次の同期で GitHub に合わせる
+        held.forEach { h -> s[h.id] = ContactsPlan.Known(h.raw, h.key, "", h.folder) }
+        saveState(s)
+        saveEdits(emptyList())
+        NotificationManagerCompat.from(context).cancel(NOTIFY_EDITS)
+    }
+
     // ---- 端末から一度にたくさん消えたもの（GitHub には残してある） ----
 
     fun vanishedPending(): List<Pair<String, String>> = runCatching {
@@ -514,6 +578,11 @@ class ContactsRepoSync(private val context: Context) {
         private const val NOTIFY_ID = 3
         private const val NOTIFY_VANISHED = 4
         private const val VANISHED = "vanished"
+        private const val EDITS = "edits_held"
+        private const val EDITS_OK = "edits_ok"
+        private const val NOTIFY_EDITS = 5
+        /** 端末側だけで中身が大きく変わった連絡先が、一度にこれ以上なら止めて本人に聞く */
+        const val EDIT_CONFIRM = 30
         private const val VANISHED_OK = "vanished_ok"
         private const val DELETED_HERE_IDS = "deleted_here"
         /** アプリの外でこの数以上消えたら、GitHub からは消さずに本人に確かめる（1件でも確かめる） */
