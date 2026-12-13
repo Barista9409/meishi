@@ -358,6 +358,19 @@ fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit, onImport: () -> Unit, 
                             on,
                         ) { sync.setAccountOn(acc.folder, it); accountVersion++; io.github.barista9409.meishi.sync.SyncWorker.runNow(ctx) }
                     }
+                    // 中身をそろえるアカウント（2つ以上選ぶと、同じ連絡先を全部に入れて、いつも同じ内容にする）
+                    val mirrorable = accountRows.map { it.first }.filter { it.type == io.github.barista9409.meishi.contacts.ContactsSync.GOOGLE && sync.accountOn(it.folder, it.isApp) }
+                    if (mirrorable.size >= 2) {
+                        var mirrorSet by remember { mutableStateOf(sync.mirrorAccounts) }
+                        Note("中身をそろえるアカウント（2つ以上選ぶと、同じ連絡先を両方に入れて、片方で直すともう片方も直ります。消すときは本人に確かめます）")
+                        mirrorable.forEach { acc ->
+                            SwitchRow(acc.label, if (acc.folder in mirrorSet) "そろえる" else "そろえない", acc.folder in mirrorSet) { on ->
+                                mirrorSet = if (on) mirrorSet + acc.folder else mirrorSet - acc.folder
+                                sync.mirrorAccounts = mirrorSet
+                                io.github.barista9409.meishi.sync.SyncWorker.runNow(ctx)
+                            }
+                        }
+                    }
                 }
                 Section("AI")
                 ClickRow("AI と使う手引き", "Claude・ChatGPT に名刺の登録や整理を頼む方法") { onGuide(true) }

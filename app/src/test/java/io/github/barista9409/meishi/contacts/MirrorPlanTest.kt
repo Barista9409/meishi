@@ -1,0 +1,121 @@
+package io.github.barista9409.meishi.contacts
+
+import io.github.barista9409.meishi.contacts.ContactData.Typed
+import io.github.barista9409.meishi.contacts.MirrorPlan.Ref
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class MirrorPlanTest {
+    private val home = "home@example.com"
+    private val work = "work@example.com"
+    private val folders = listOf(home, work)
+    private var n = 0
+    private val newId = { "new-${++n}" }
+
+    private fun c(id: String, name: String, phone: String? = null, at: Long = 1, note: String = "") =
+        ContactData(id, name = name, phones = listOfNotNull(phone?.let { Typed(it, "mobile") }), note = note, updatedAt = at)
+
+    @Test fun copiesLooseContactToOtherAccount() {
+        val a = c("a1", "見本 太郎", "09000000000")
+        val out = MirrorPlan.plan(folders, emptyList(), mapOf(home to setOf("a1"), work to emptySet()), mapOf(Ref(home, "a1") to a), setOf(Ref(home, "a1")), newId)
+        assertEquals(1, out.writes.size)
+        val (ref, d) = out.writes[0]
+        assertEquals(Ref(work, "new-1"), ref)
+        assertEquals("new-1", d.id)
+        assertEquals(MirrorPlan.key(a), MirrorPlan.key(d))
+        assertEquals(listOf(mapOf(home to "a1", work to "new-1")), out.pairs)
+    }
+
+    @Test fun pairsSameNameAndMergesItems() {
+        val a = c("a1", "見本 太郎", "09000000000", at = 1, note = "家")
+        val b = c("b1", "見本　太郎", "0761234567", at = 2)
+        val out = MirrorPlan.plan(folders, emptyList(), mapOf(home to setOf("a1"), work to setOf("b1")),
+            mapOf(Ref(home, "a1") to a, Ref(work, "b1") to b), setOf(Ref(home, "a1"), Ref(work, "b1")), newId)
+        assertEquals(listOf(mapOf(home to "a1", work to "b1")), out.pairs)
+        assertEquals(2, out.writes.size)
+        out.writes.forEach { (_, d) ->
+            assertEquals(listOf("0761234567", "09000000000"), d.phones.map { it.value })
+            assertEquals("家", d.note)
+        }
+    }
+
+    @Test fun sameNameTwiceInOneAccountIsNotPaired() {
+        val a1 = c("a1", "見本 花子"); val a2 = c("a2", "見本 花子", "09011112222"); val b = c("b1", "見本 花子")
+        val out = MirrorPlan.plan(folders, emptyList(), mapOf(home to setOf("a1", "a2"), work to setOf("b1")),
+            mapOf(Ref(home, "a1") to a1, Ref(home, "a2") to a2, Ref(work, "b1") to b), emptySet(), newId)
+        // どれも組めないので、それぞれの写しを作る
+        assertEquals(3, out.pairs.size)
+        assertEquals(3, out.writes.size)
+    }
+
+    @Test fun changedSideIsCopied() {
+        val a = c("a1", "見本 太郎", "09000000000", at = 5)
+        val b = c("b1", "見本 太郎", "09099999999", at = 9)
+        val pair = mapOf(home to "a1", work to "b1")
+        val out = MirrorPlan.plan(folders, listOf(pair), mapOf(home to setOf("a1"), work to setOf("b1")),
+            mapOf(Ref(home, "a1") to a, Ref(work, "b1") to b), setOf(Ref(home, "a1")), newId)
+        // 変わったのは家のほう（更新日時が古くても、変わったほうに合わせる）
+        assertEquals(listOf(Ref(work, "b1")), out.writes.map { it.first })
+        assertEquals("09000000000", out.writes[0].second.phones[0].value)
+        assertEquals("b1", out.writes[0].second.id)
+    }
+
+    @Test fun bothChangedNewerWins() {
+        val a = c("a1", "見本 太郎", "09000000000", at = 5)
+        val b = c("b1", "見本 太郎", "09099999999", at = 9)
+        val out = MirrorPlan.plan(folders, listOf(mapOf(home to "a1", work to "b1")), mapOf(home to setOf("a1"), work to setOf("b1")),
+            mapOf(Ref(home, "a1") to a, Ref(work, "b1") to b), setOf(Ref(home, "a1"), Ref(work, "b1")), newId)
+        assertEquals(listOf(Ref(home, "a1")), out.writes.map { it.first })
+        assertEquals("09099999999", out.writes[0].second.phones[0].value)
+    }
+
+    @Test fun unchangedPairNeedsNoData() {
+        val out = MirrorPlan.plan(folders, listOf(mapOf(home to "a1", work to "b1")), mapOf(home to setOf("a1"), work to setOf("b1")), emptyMap(), emptySet(), newId)
+        assertTrue(out.writes.isEmpty())
+        assertFalse(out.more)
+        assertEquals(1, out.pairs.size)
+    }
+
+    @Test fun sameContentDifferentTimeIsNotWritten() {
+        val a = c("a1", "見本 太郎", "09000000000", at = 5)
+        val b = c("b1", "見本 太郎", "09000000000", at = 9).copy(cardUid = "card-1")
+        val out = MirrorPlan.plan(folders, listOf(mapOf(home to "a1", work to "b1")), mapOf(home to setOf("a1"), work to setOf("b1")),
+            mapOf(Ref(home, "a1") to a, Ref(work, "b1") to b), setOf(Ref(work, "b1")), newId)
+        assertTrue(out.writes.isEmpty())
+    }
+
+    @Test fun deletedSideDeletesPartner() {
+        val out = MirrorPlan.plan(folders, listOf(mapOf(home to "a1", work to "b1")), mapOf(home to emptySet(), work to setOf("b1")), emptyMap(), emptySet(), newId)
+        assertEquals(listOf(Ref(work, "b1")), out.deletes)
+        assertTrue(out.pairs.isEmpty())
+        assertTrue(out.writes.isEmpty())
+    }
+
+    @Test fun movedFileOnlyUnpairs() {
+        // 家の a1 を仕事のフォルダへ移した：消さずに組を解き、名前で組み直す
+        val a = c("a1", "見本 太郎", "09000000000", at = 5)
+        val b = c("b1", "見本 太郎", "09000000000", at = 5)
+        val out = MirrorPlan.plan(folders, listOf(mapOf(home to "a1", work to "b1")), mapOf(home to emptySet(), work to setOf("a1", "b1")),
+            mapOf(Ref(work, "a1") to a, Ref(work, "b1") to b), emptySet(), newId)
+        assertTrue(out.deletes.isEmpty())
+    }
+
+    @Test fun missingDataWaits() {
+        val out = MirrorPlan.plan(folders, emptyList(), mapOf(home to setOf("a1"), work to emptySet()), emptyMap(), emptySet(), newId)
+        assertTrue(out.more)
+        assertTrue(out.writes.isEmpty())
+    }
+
+    @Test fun mergeKeepsNewerName() {
+        val a = ContactData("a", familyName = "見本", givenName = "太郎", familyNameKana = "ミホン", updatedAt = 1)
+        val b = ContactData("b", familyName = "見本", givenName = "太朗", updatedAt = 2,
+            emails = listOf(Typed("Taro@Example.com", "work")))
+        val m = MirrorPlan.merge(a, b.copy(emails = b.emails + Typed("taro@example.com", "home")))
+        assertEquals("太朗", m.givenName)
+        assertEquals("ミホン", m.familyNameKana)
+        assertEquals(1, m.emails.size)
+        assertEquals(2, m.updatedAt)
+    }
+}
