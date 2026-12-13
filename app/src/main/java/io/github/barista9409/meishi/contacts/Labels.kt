@@ -13,7 +13,8 @@ import android.provider.ContactsContract.RawContacts
  *
  * 以前は Google の連絡先のラベル（Android のグループ）を使っていたが、新しいラベルを作って人を入れると、
  * Google の同期でその人たちが端末から消えることが何度も起きた（2026-12-12〜13）。そのため、このアプリは
- * Google のラベル（グループ）には一切書き込まない（作らない・人を入れない・外さない・消さない）。
+ * Google のラベル（グループ）には書き込まない（作らない・人を入れない・外さない）。例外は、本人がチャットで確かめて
+ * AI が contacts/approved-google-label-deletes.json に書いた古いラベルを、ラベルごと消すことだけ（deleteGoogleLabel。連絡先は残る）。
  * メモはふつうの項目なので、Google にもそのまま同期され、ほかの端末やアプリからも見える。
  * GitHub との同期では今までどおり `groups` に入り、AI からも直せる
  */
@@ -55,6 +56,20 @@ class Labels(private val context: Context) {
     /** ラベルを消す（全員から外すだけ。連絡先は消えない） */
     fun delete(title: String) {
         forEachWith(title) { raw, row, note -> writeNote(raw, row, Tags.join(Tags.body(note), Tags.of(note) - title)) }
+    }
+
+    /**
+     * Google の連絡先のラベル（グループ）を、ラベルごと消す（連絡先は消えない。人の入り方の印だけが外れる）。
+     * Google の連絡先アプリで「すべての連絡先を保持してラベルを削除」と同じ。本人が確かめたラベルだけに使う。
+     * 返すのは消したラベルの数（アカウントごとに数える）
+     */
+    fun deleteGoogleLabel(title: String): Int {
+        val ids = mutableListOf<Long>()
+        cr.query(Groups.CONTENT_URI, arrayOf(Groups._ID), "$USER_GROUP AND ${Groups.TITLE} = ? AND ${Groups.GROUP_IS_READ_ONLY} = 0", arrayOf(title), null)
+            ?.use { c -> while (c.moveToNext()) ids += c.getLong(0) }
+        var n = 0
+        for (id in ids) n += runCatching { cr.delete(Groups.CONTENT_URI, "${Groups._ID} = ?", arrayOf(id.toString())) }.getOrDefault(0).coerceAtMost(1)
+        return n
     }
 
     /**

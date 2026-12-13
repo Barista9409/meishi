@@ -39,6 +39,8 @@ class ContactsRepoSync(private val context: Context) {
         val deletedNames: MutableList<String> = mutableListOf(),
         /** 端末から消えたが、たくさんなので GitHub には残して確かめ待ちにした数 */
         var vanishedHeld: Int = 0,
+        /** 消した Google のラベルの数（アカウントごと） */
+        var googleLabelsDeleted: Int = 0,
     )
 
     private val device = DeviceContacts(context)
@@ -88,6 +90,17 @@ class ContactsRepoSync(private val context: Context) {
                 if (ids.isNotEmpty()) restoreIds(ids)
             }
             changes += GitHub.Change(RESTORE_FILE, delete = true)
+        }
+        // AI が本人にチャットで確かめて「Google のラベルを消す」としたもの（contacts/approved-google-label-deletes.json）。
+        // 先にメモのハッシュタグへ写してから（写していなければ）、ラベルごと消す。連絡先は残る
+        tree[GOOGLE_LABEL_FILE]?.let { sha ->
+            runCatching {
+                val a = JSONObject(gh.blob(sha).toString(Charsets.UTF_8)).optJSONArray("labels") ?: JSONArray()
+                val labels = Labels(context)
+                labels.migrate()
+                (0 until a.length()).map { a.getString(it).trim() }.filter { it.isNotEmpty() }.forEach { r.googleLabelsDeleted += labels.deleteGoogleLabel(it) }
+            }
+            changes += GitHub.Change(GOOGLE_LABEL_FILE, delete = true)
         }
         // ラベルをメモのハッシュタグへ写してから読む（一度だけ）。写す前に読むと、ラベルが外れたように GitHub へ送ってしまう
         Labels(context).migrate()
@@ -490,6 +503,8 @@ class ContactsRepoSync(private val context: Context) {
         const val APPROVED_FILE = "contacts/approved-deletes.json"
         /** AI が本人にチャットで確かめて「端末に戻す」とした連絡先の id（{"ids": [...]}）。アプリは端末に作り直し、ファイルを消す */
         const val RESTORE_FILE = "contacts/approved-restores.json"
+        /** 本人がチャットで確かめて、Google の連絡先のラベル（グループ）をラベルごと消すもの（`{"labels": ["…"]}`） */
+        const val GOOGLE_LABEL_FILE = "contacts/approved-google-label-deletes.json"
         private const val FETCH_PER_ROUND = 300
         private const val PUSH_PER_ROUND = 1500
         private const val STARTED = "started"
