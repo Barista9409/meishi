@@ -7,6 +7,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -482,25 +484,31 @@ private fun LinkPane(book: Book, people: List<ContactsReader.Person>, c: Ios, on
                 Text("同じ ${g.same.size}人・違う ${g.differ.size}人・連絡先にない ${g.missing.size}人" + if (g.cards > 0) "（名刺の人 ${g.cards}人は比べていません）" else "",
                     color = c.sub, fontSize = 13.sp, modifier = Modifier.padding(vertical = 8.dp))
                 Text("名前・郵便番号・住所が違う人（${g.differ.size}人）", color = c.label, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 8.dp))
-                if (g.differ.size > 1) Row {
-                    TextButton(onClick = { toContact(g.differ) }) { Text("全員 帳面→連絡先") }
-                    TextButton(onClick = { toBook(g.differ) }) { Text("全員 連絡先→帳面") }
+                Text("正しいほうの「こちらを反映」を押すと、もう片方がそれに直ります", color = c.sub, fontSize = 12.sp)
+                if (g.differ.size > 1) Row(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = { toContact(g.differ) }, Modifier.weight(1f)) { Text("全員 帳面を反映", fontSize = 13.sp) }
+                    OutlinedButton(onClick = { toBook(g.differ) }, Modifier.weight(1f)) { Text("全員 連絡先を反映", fontSize = 13.sp) }
                 }
             }
             items(g.differ, key = { "d" + it.entry.id }) { it ->
                 val e = it.entry; val a = it.contact!!
                 Column(Modifier.fillMaxWidth().padding(vertical = 3.dp).clip(RoundedCornerShape(10.dp)).background(c.card).padding(12.dp)) {
                     Text(e.name + if (it.diffs.contains("名前")) "　（連絡先：${a.family} ${a.given}）" else "", color = c.label, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-                    @Composable fun line(t: String, v: String) { Text("$t：${v.ifBlank { "なし" }}", color = c.sub, fontSize = 13.sp) }
-                    Text("帳面", color = c.blue, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp))
-                    line("〒", e.postal); line("住所", e.address.joinToString(" "))
-                    Text("連絡先", color = Color(0xFF34C759), fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp))
-                    line("〒", a.postal); line("住所", a.address.joinToString(" "))
                     Text("違う：" + it.diffs.joinToString("・"), color = Color(0xFFFF9500), fontSize = 12.sp)
-                    Row {
-                        TextButton(onClick = { toContact(listOf(it)) }) { Text("帳面→連絡先") }
-                        TextButton(onClick = { toBook(listOf(it)) }) { Text("連絡先→帳面") }
+                    // 帳面・連絡先それぞれの右に「こちらを反映」（押したほうにそろえる）
+                    @Composable fun side(name: String, color: Color, postal: String, address: List<String>, onPick: () -> Unit) {
+                        Row(Modifier.fillMaxWidth().padding(top = 6.dp).clip(RoundedCornerShape(8.dp)).border(1.dp, color.copy(alpha = 0.5f), RoundedCornerShape(8.dp)).padding(8.dp),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text(name, color = color, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                Text("〒${postal.ifBlank { "なし" }}", color = c.label, fontSize = 13.sp)
+                                Text(address.joinToString(" ").ifBlank { "住所なし" }, color = c.label, fontSize = 13.sp)
+                            }
+                            Button(onClick = onPick, Modifier.padding(start = 8.dp), contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)) { Text("こちらを\n反映", fontSize = 12.sp, textAlign = TextAlign.Center, lineHeight = 14.sp) }
+                        }
                     }
+                    side("帳面", c.blue, e.postal, e.address) { toContact(listOf(it)) }
+                    side("連絡先", Color(0xFF34C759), a.postal, a.address) { toBook(listOf(it)) }
                 }
             }
             item {
