@@ -89,7 +89,7 @@ object Postcard {
         Atena.digits(a.postal).take(7).forEachIndexed { i, ch -> centered(canvas, ch.toString(), TO_BOX_X[i] + TO_BOX_W / 2, TO_BOX_Y + TO_BOX_H / 2, 5.6f, ink) }
 
         // 決まりはパイロットの「はがきを書こう」に合わせる：
-        // 宛名は郵便番号の1桁目と2桁目の間を中心に、姓と名をあけず等分に、枠の下からはがきの下の方まで。「様」をいちばん大きく。
+        // 宛名は郵便番号の1桁目と2桁目の間を中心に、姓と名をあけず等分に。「様」をいちばん大きく。
         // 住所は7桁目の枠を中心に宛名より小さく。2行目は半字下げて、さらに小さく。
         // 差出人は名前の中心を差出人の郵便番号の2桁目と3桁目の間に、左端を切手の左端にそろえ（左に寄せる）、全体で2番目に大きく。
         // 住所は名前の右に、1字ほど上から（斜めに）、差出人の郵便番号の枠の右端より出ないように
@@ -111,29 +111,36 @@ object Postcard {
         val orgX0 = addrX - lines.size.coerceAtLeast(1) * (addrSize + 1.2f) - 1f
         org.forEachIndexed { i, t -> vertical(canvas, t, orgX0 - i * 5.4f, addrTop + addrSize * 1.5f, 60f, 4.4f, ink) }
 
-        // 宛名
+        // 宛名：1人1列。名前（姓＋名）は下づめで「様」の上に続け、敬称は全員そろえる。
+        // 字の大きさは、高さ（字数）と幅（人数。右の住所・会社と左の差出人の住所の間に入るように）の両方で決める。
+        // 短い名前は間をあけすぎない。かたまりははがきの真ん中（郵便番号の1桁目と2桁目の間）に置き、住所や差出人にかかるときだけずらす
         val people = buildList {
-            add(a.family to a.given)
-            a.joint.forEach { j -> val p = j.trim().split(Regex("[ \u3000]+"), limit = 2); add(if (p.size == 2) p[0] to p[1] else "" to p[0]) }
+            add(a.family + a.given)
+            a.joint.forEach { j -> add(j.trim().replace(Regex("[ \u3000]+"), "")) }
         }
-        val famLen = people.maxOf { it.first.length }
-        val givLen = people.maxOf { it.second.length }
-        val slots = famLen + givLen + a.honorific.length
+        val n = people.size
+        val nameLen = people.maxOf { it.length }
+        val slots = nameLen + a.honorific.length
         val top = TO_BOX_Y + TO_BOX_H + 7f
         val bottom = FROM_BOX_Y - 6f
-        val step = (bottom - top) / maxOf(slots, 1)   // 等分
-        val nameSize = minOf(step * 0.9f, if (people.size >= 3) 11f else if (people.size == 2) 13.5f else 16f)
-        val honSize = minOf(step * 0.98f, nameSize * 1.12f)   // 「様」をいちばん大きく
+        val addrLeft = (listOf(addrX - addrSize / 2) + lines.indices.drop(1).map { i -> addrX - addrSize - 1.2f - (i - 1) * (addrSize * 0.85f + 1f) - addrSize * 0.85f / 2 } +
+            org.indices.map { i -> orgX0 - i * 5.4f - 2.2f }).min()
+        val right = addrLeft - 2.5f
+        val left = if (s.show && (s.family.isNotBlank() || s.address.any { it.isNotBlank() })) FROM_BOX_X[6] + FROM_BOX_W + 2.5f else 8f
+        val stepMax = (bottom - top) / maxOf(slots, 1)
+        val nameSize = minOf(if (n == 1) 12.5f else 11f, (right - left) / ((n - 1) * 1.3f + 1f), stepMax * 0.9f)
+        val honSize = minOf(stepMax * 0.98f, nameSize * 1.1f)   // 「様」をいちばん大きく
+        val step = minOf(stepMax, nameSize * 1.4f)
+        val blockTop = top + (bottom - top - step * slots) * 0.35f
         val colGap = nameSize * 1.3f
+        val half = (n - 1) * colGap / 2
         val nameCenter = TO_BOX_X[0] + TO_BOX_W + (TO_BOX_X[1] - TO_BOX_X[0] - TO_BOX_W) / 2
-        val centerX = (if (org.isEmpty()) nameCenter else nameCenter - 3f) + (people.size - 1) * colGap / 2
-        fun slotTop(k: Int, sz: Float) = top + k * step + (step - sz) / 2
-        people.forEachIndexed { i, (fam, giv) ->
-            val x = centerX - i * colGap
-            // 姓は名の上にそろえて下づめ（連名で名だけの人は姓を書かない）
-            fam.forEachIndexed { k, ch -> vertical(canvas, ch.toString(), x, slotTop(famLen - fam.length + k, nameSize), nameSize, nameSize, ink) }
-            giv.forEachIndexed { k, ch -> vertical(canvas, ch.toString(), x, slotTop(famLen + k, nameSize), nameSize, nameSize, ink) }
-            a.honorific.forEachIndexed { k, ch -> vertical(canvas, ch.toString(), x, slotTop(famLen + givLen + k, honSize), honSize, honSize, ink) }
+        val centerX = maxOf(minOf(nameCenter, right - nameSize / 2 - half), left + nameSize / 2 + half)
+        fun slotTop(k: Int, sz: Float) = blockTop + k * step + (step - sz) / 2
+        people.forEachIndexed { i, name ->
+            val x = centerX + half - i * colGap
+            name.forEachIndexed { k, ch -> vertical(canvas, ch.toString(), x, slotTop(nameLen - name.length + k, nameSize), nameSize, nameSize, ink) }
+            a.honorific.forEachIndexed { k, ch -> vertical(canvas, ch.toString(), x, slotTop(nameLen + k, honSize), honSize, honSize, ink) }
         }
 
         // 差出人（左下）
