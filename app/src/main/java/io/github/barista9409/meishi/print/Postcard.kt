@@ -139,8 +139,8 @@ object Postcard {
         fun slotTop(k: Int, sz: Float) = blockTop + k * step + (step - sz) / 2
         people.forEachIndexed { i, name ->
             val x = centerX + half - i * colGap
-            name.forEachIndexed { k, ch -> vertical(canvas, ch.toString(), x, slotTop(nameLen - name.length + k, nameSize), nameSize, nameSize, ink) }
-            a.honorific.forEachIndexed { k, ch -> vertical(canvas, ch.toString(), x, slotTop(nameLen + k, honSize), honSize, honSize, ink) }
+            name.forEachIndexed { k, ch -> glyph(canvas, ch, x, slotTop(nameLen - name.length + k, nameSize), nameSize, ink) }
+            a.honorific.forEachIndexed { k, ch -> glyph(canvas, ch, x, slotTop(nameLen + k, honSize), honSize, ink) }
         }
 
         // 差出人（左下）
@@ -224,6 +224,21 @@ object Postcard {
             }
             y += sz
         }
+    }
+
+    /**
+     * 宛名の1字：字の枠ではなく、字の形（インクの広がり）のまん中を列のまん中に置く。
+     * フォントによっては「様」などの形が枠の右に寄っていて、名前の字と列がずれて見えるため
+     */
+    private fun glyph(canvas: Canvas, ch: Char, x: Float, top: Float, size: Float, p: Paint) {
+        if (ch == ' ' || ch == '\u3000' || ch == '―' || ch in ROTATE || ch in SMALL || ch in PUNCT || isLatin(ch)) { vertical(canvas, ch.toString(), x, top, size, size, p); return }
+        p.textSize = size; p.textAlign = Paint.Align.LEFT
+        val path = android.graphics.Path()
+        p.getTextPath(ch.toString(), 0, 1, 0f, 0f, path)
+        val b = android.graphics.RectF(); path.computeBounds(b, true)
+        if (b.isEmpty) { p.textAlign = Paint.Align.CENTER; vertical(canvas, ch.toString(), x, top, size, size, p); return }
+        canvas.drawText(ch.toString(), x - b.centerX(), top + size / 2 - b.centerY(), p)
+        p.textAlign = Paint.Align.CENTER
     }
 
     /** 名前用：1字ずつ step の間隔で縦に置く */

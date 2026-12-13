@@ -18,6 +18,14 @@ class PrintStore(context: Context) {
         set(s) { p.edit().putString("sender", JSONObject().put("show", s.show).put("postal", s.postal).put("address", JSONArray(s.address))
             .put("family", s.family).put("given", s.given).put("joint", JSONArray(s.joint)).toString()).apply() }
 
+    /** 登録した差出人（夫婦・家族・仕事用 など）。刷るときに選んで切り替える */
+    var senders: List<Sender>
+        get() = runCatching {
+            val a = JSONArray(p.getString("senders", null) ?: return listOf(sender).filter { it != Sender() })
+            (0 until a.length()).map { Book.senderOf(a.getJSONObject(it)) }
+        }.getOrDefault(emptyList())
+        set(v) { p.edit().putString("senders", JSONArray(v.map(Book::senderJson)).toString()).apply() }
+
     /** 印刷のずれの直し（mm。右・下が +） */
     var offsetX: Float get() = p.getFloat("ox", 0f); set(v) { p.edit().putFloat("ox", v).apply() }
     var offsetY: Float get() = p.getFloat("oy", 0f); set(v) { p.edit().putFloat("oy", v).apply() }

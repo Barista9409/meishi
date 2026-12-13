@@ -556,7 +556,10 @@ private fun PrintSetup(book: Book, store: PrintStore, c: Ios, initial: String?, 
     // 外すラベル：最初は「喪中」があれば選んでおく（外せる）
     var exclude by remember { mutableStateOf(choices.filter { it == "喪中" && it != send }.toSet()) }
     var off by remember { mutableStateOf(setOf<String>()) }
-    var senderEdit by remember { mutableStateOf(false) }
+    var senderEdit by remember { mutableStateOf<Sender?>(null) }   // 直す差出人（新しく足すときは空の Sender）
+    var senderNew by remember { mutableStateOf(false) }
+    var saved by remember { mutableStateOf(store.senders) }
+    fun putSaved(list: List<Sender>) { val l = list.distinct().filter { it != Sender() }; store.senders = l; saved = l }
     var preview by remember { mutableStateOf(false) }
     var page by rememberSaveable { mutableIntStateOf(0) }
     var editing by remember { mutableStateOf<Book.Entry?>(null) }
@@ -604,15 +607,23 @@ private fun PrintSetup(book: Book, store: PrintStore, c: Ios, initial: String?, 
                     }
                 }
                 Text("差出人（$title）", color = c.sub, fontSize = 13.sp, modifier = Modifier.padding(top = 12.dp, bottom = 4.dp))
+                // 登録した差出人と、この帳面で使った差出人から選ぶ
+                val options = (saved + book.senders.values + sender).distinct().filter { it != Sender() }
+                if (options.size > 1 || options.isNotEmpty() && sender !in options) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        options.forEach { o -> FilterChip(o == sender, onClick = { onSave(book.withSender(send, filters, o)) }, label = { Text(senderLabel(o, options)) }) }
+                    }
+                }
                 val from = listOf(sender.family, sender.given).filter { it.isNotBlank() }.joinToString(" ")
-                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(c.card).clickable { senderEdit = true }.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(c.card).clickable { senderEdit = sender }.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text(if (from.isBlank()) "まだ決めていません" else from + if (sender.joint.isNotEmpty()) "・" + sender.joint.joinToString("・") else "", color = c.label)
                         Text(if (!sender.show) "はがきには入れない" else (listOf(sender.postal.takeIf { it.isNotBlank() }?.let { "〒$it" }) + sender.address).filterNotNull().joinToString(" "),
                             color = c.sub, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     }
-                    Text("変える", color = c.blue)
+                    Text("直す", color = c.blue)
                 }
+                TextButton(onClick = { senderNew = true }) { Text("＋ 差出人を足す（夫婦・家族・仕事用 など）") }
                 Text("刷る人（${picked.size}人。まだ「送った」が付いていない人）", color = c.sub, fontSize = 13.sp, modifier = Modifier.padding(top = 12.dp, bottom = 4.dp))
                 if (targets.isEmpty()) Hint(c, "刷る人がいません")
             }
@@ -629,10 +640,20 @@ private fun PrintSetup(book: Book, store: PrintStore, c: Ios, initial: String?, 
                 }
             }
         }
-        Button(onClick = { onSave(book.withSender(send, filters, sender)); store.sender = sender; preview = true }, enabled = printList.isNotEmpty(),
+        Button(onClick = { onSave(book.withSender(send, filters, sender)); store.sender = sender; if (sender !in saved) putSaved(saved + sender); preview = true }, enabled = printList.isNotEmpty(),
             modifier = Modifier.fillMaxWidth().padding(16.dp)) { Text("見本を見る（${printList.size}枚）") }
     }
-    if (senderEdit) SenderDialog(sender, title, c, onDismiss = { senderEdit = false }) { s -> senderEdit = false; onSave(book.withSender(send, filters, s)) }
+    senderEdit?.let { old ->
+        SenderDialog(old, "「$title」で刷るはがきの差出人。登録した差出人も直ります", c, onDismiss = { senderEdit = null },
+            onRemove = if (old in saved) ({ senderEdit = null; putSaved(saved - old) }) else null) { s ->
+            senderEdit = null
+            putSaved(if (old in saved) saved.map { if (it == old) s else it } else saved + s)
+            onSave(book.withSender(send, filters, s))
+        }
+    }
+    if (senderNew) SenderDialog(Sender(), "新しい差出人を登録して、「$title」で使います。刷るときに選んで切り替えられます", c, onDismiss = { senderNew = false }) { s ->
+        senderNew = false; putSaved(saved + s); onSave(book.withSender(send, filters, s))
+    }
 }
 
 /** 帳面に人を足す：連絡先・名刺から探して選ぶ（名前・住所を帳面に写す）か、新しく書く。付けるラベルを選び、「届いた」も付けられる */
@@ -951,9 +972,16 @@ private fun LabelsDialog(book: Book, c: Ios, onDismiss: () -> Unit, onSave: (Boo
 }
 
 
-/** 差出人（はがきの左下）。送るラベルの組み合わせごとに覚える */
+/** 差出人の選び先の名前（同じ名前がほかにあれば住所の頭を足す） */
+private fun senderLabel(s: Sender, all: List<Sender>): String {
+    fun name(x: Sender) = (listOf(x.family + x.given) + x.joint).filter { it.isNotBlank() }.joinToString("・").ifBlank { "（名前なし）" }
+    val n = name(s) + if (!s.show) "（入れない）" else ""
+    return if (all.count { name(it) == name(s) } > 1) n + " " + (s.address.firstOrNull() ?: s.postal).take(8) else n
+}
+
+/** 差出人（はがきの左下）。送るラベルの組み合わせごとに覚え、登録した差出人から選んで切り替える */
 @Composable
-private fun SenderDialog(s: Sender, title: String, c: Ios, onDismiss: () -> Unit, onDone: (Sender) -> Unit) {
+private fun SenderDialog(s: Sender, note: String, c: Ios, onDismiss: () -> Unit, onRemove: (() -> Unit)? = null, onDone: (Sender) -> Unit) {
     var show by remember { mutableStateOf(s.show) }
     var family by remember { mutableStateOf(s.family) }
     var given by remember { mutableStateOf(s.given) }
@@ -966,7 +994,7 @@ private fun SenderDialog(s: Sender, title: String, c: Ios, onDismiss: () -> Unit
         title = { Text("差出人") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("「$title」で刷るはがきの差出人。次からもこの組み合わせではこれを使います", color = c.sub, fontSize = 12.sp)
+                Text(note, color = c.sub, fontSize = 12.sp)
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("はがきの左下に差出人を入れる", Modifier.weight(1f))
                     Switch(show, { show = it })
@@ -980,6 +1008,7 @@ private fun SenderDialog(s: Sender, title: String, c: Ios, onDismiss: () -> Unit
                 OutlinedTextField(postal, { postal = it }, Modifier.fillMaxWidth(), label = { Text("郵便番号") }, singleLine = true)
                 OutlinedTextField(l1, { l1 = it }, Modifier.fillMaxWidth(), label = { Text("住所（番地まで）") })
                 OutlinedTextField(l2, { l2 = it }, Modifier.fillMaxWidth(), label = { Text("住所の2行目（建物・部屋）") })
+                if (onRemove != null) TextButton(onClick = onRemove) { Text("登録から外す", color = Color(0xFFFF3B30)) }
             }
         },
         confirmButton = {
