@@ -18,7 +18,7 @@ import com.google.mlkit.vision.documentscanner.GmsDocumentScanningResult
 class CardScanner(val scan: () -> Unit, val pickFromGallery: () -> Unit)
 
 @Composable
-fun rememberCardScanner(pageLimit: Int, onResult: (List<Uri>) -> Unit): CardScanner {
+fun rememberCardScanner(pageLimit: Int, onCancel: () -> Unit = {}, onResult: (List<Uri>) -> Unit): CardScanner {
     val context = LocalContext.current
     val gallery = if (pageLimit == 1) {
         val l = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri -> if (uri != null) onResult(listOf(uri)) }
@@ -31,8 +31,8 @@ fun rememberCardScanner(pageLimit: Int, onResult: (List<Uri>) -> Unit): CardScan
         if (r.resultCode == Activity.RESULT_OK) {
             val result = GmsDocumentScanningResult.fromActivityResultIntent(r.data)
             val uris = result?.pages?.map { it.imageUri }.orEmpty()
-            if (uris.isNotEmpty()) onResult(uris)
-        }
+            if (uris.isNotEmpty()) onResult(uris) else onCancel()
+        } else onCancel()
     }
     return remember(pageLimit) {
         CardScanner(

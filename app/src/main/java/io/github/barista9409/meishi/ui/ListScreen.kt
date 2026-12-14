@@ -32,6 +32,10 @@ import androidx.compose.material.icons.filled.Photo
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.outlined.PersonAdd
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarResult
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material.icons.filled.Contacts
@@ -145,39 +149,40 @@ fun ListScreen(
         message?.let { snackbar.showSnackbar(it); vm.message.value = null }
     }
 
-    // 1枚撮ったあと：「保存して次を撮る」か「内容を確認する」（従来どおり確認画面へ）を選ぶ。閉じれば要確認のまま保存
-    var justScanned by remember { mutableStateOf<Long?>(null) }
-    val scanner = rememberCardScanner(pageLimit = 30) { uris ->
-        vm.addFromImages(uris) { ids ->
-            when {
-                ids.size == 1 -> justScanned = ids.first()
-                ids.size > 1 -> {
-                    vm.filter.value = Filter(reviewOnly = true); tab = 0
-                    vm.message.value = "${ids.size} 枚を登録しました。内容を確認してください"
-                }
+    // 続けて撮る：1枚撮って「次へ」を押すと「要確認」のまま保存し、すぐ次の撮影画面を開く。戻るで撮影をやめると、撮った枚数を知らせる
+    // （1枚なら「確認する」でその名刺の確認画面へ、2枚以上なら要確認の一覧へ）
+    var session by remember { mutableStateOf(listOf<Long>()) }   // 保存できた名刺
+    var shots by remember { mutableIntStateOf(0) }                // 撮った枚数（読み取りは裏で進む）
+    val scope = rememberCoroutineScope()
+    lateinit var scannerRef: CardScanner
+    fun finishSession() {
+        val n = shots; shots = 0
+        if (n == 0) return
+        scope.launch {
+            val r = snackbar.showSnackbar("$n 枚を保存しました（要確認）", actionLabel = "確認する", duration = SnackbarDuration.Long)
+            val ids = session; session = emptyList()
+            if (r == SnackbarResult.ActionPerformed) {
+                if (n == 1 && ids.size == 1) onEdit(ids.first()) else { vm.filter.value = Filter(reviewOnly = true); tab = 0 }
             }
         }
     }
+    val scanner = rememberCardScanner(pageLimit = 30, onCancel = { finishSession() }) { uris ->
+        if (uris.size == 1) {
+            // 読み取りは裏で進め、すぐ次を撮る
+            shots += 1
+            if (shots == 1) session = emptyList()
+            vm.addFromImages(uris) { ids -> session = session + ids }
+            scannerRef.scan()
+        } else vm.addFromImages(uris) { ids ->
+            if (ids.isNotEmpty()) {
+                vm.filter.value = Filter(reviewOnly = true); tab = 0
+                vm.message.value = "${ids.size} 枚を登録しました。内容を確認してください"
+            }
+        }
+    }
+    scannerRef = scanner
 
     val c = ios()
-    justScanned?.let { id ->
-        val card = all.firstOrNull { it.id == id }
-        AlertDialog(
-            onDismissRequest = { justScanned = null },
-            title = { Text("名刺を保存しました") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    card?.frontImage?.let { img ->
-                        CardImage(vm.repo.images.file(img), Modifier.fillMaxWidth().aspectRatio(1.65f).clip(RoundedCornerShape(8.dp)), ContentScale.Crop)
-                    }
-                    Text(listOfNotNull(card?.name?.ifBlank { null } ?: "（名前を読み取れませんでした）", card?.company?.ifBlank { null }).joinToString("\n"))
-                    Text("「要確認」のまま保存しています。あとで確認・修正できます（夜の AI のチェックでも直します）", fontSize = 12.sp, color = c.sub)
-                }
-            },
-            confirmButton = { Button(onClick = { justScanned = null; scanner.scan() }) { Text("保存して次を撮る") } },
-            dismissButton = { TextButton(onClick = { justScanned = null; onEdit(id) }) { Text("内容を確認する") } },
-        )
-    }
     var sortSheet by remember { mutableStateOf(false) }
     var tagSheet by remember { mutableStateOf(false) }
     // 長押しで選ぶ（連絡先と同じ）。members は「ラベルに入れる名刺を選ぶ」状態
