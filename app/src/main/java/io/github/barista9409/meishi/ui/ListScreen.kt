@@ -33,6 +33,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.outlined.PersonAdd
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material.icons.filled.Contacts
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.PushPin
@@ -144,10 +145,12 @@ fun ListScreen(
         message?.let { snackbar.showSnackbar(it); vm.message.value = null }
     }
 
+    // 1枚撮ったあと：「保存して次を撮る」か「内容を確認する」（従来どおり確認画面へ）を選ぶ。閉じれば要確認のまま保存
+    var justScanned by remember { mutableStateOf<Long?>(null) }
     val scanner = rememberCardScanner(pageLimit = 30) { uris ->
         vm.addFromImages(uris) { ids ->
             when {
-                ids.size == 1 -> onEdit(ids.first())
+                ids.size == 1 -> justScanned = ids.first()
                 ids.size > 1 -> {
                     vm.filter.value = Filter(reviewOnly = true); tab = 0
                     vm.message.value = "${ids.size} 枚を登録しました。内容を確認してください"
@@ -157,6 +160,24 @@ fun ListScreen(
     }
 
     val c = ios()
+    justScanned?.let { id ->
+        val card = all.firstOrNull { it.id == id }
+        AlertDialog(
+            onDismissRequest = { justScanned = null },
+            title = { Text("名刺を保存しました") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    card?.frontImage?.let { img ->
+                        CardImage(vm.repo.images.file(img), Modifier.fillMaxWidth().aspectRatio(1.65f).clip(RoundedCornerShape(8.dp)), ContentScale.Crop)
+                    }
+                    Text(listOfNotNull(card?.name?.ifBlank { null } ?: "（名前を読み取れませんでした）", card?.company?.ifBlank { null }).joinToString("\n"))
+                    Text("「要確認」のまま保存しています。あとで確認・修正できます（夜の AI のチェックでも直します）", fontSize = 12.sp, color = c.sub)
+                }
+            },
+            confirmButton = { Button(onClick = { justScanned = null; scanner.scan() }) { Text("保存して次を撮る") } },
+            dismissButton = { TextButton(onClick = { justScanned = null; onEdit(id) }) { Text("内容を確認する") } },
+        )
+    }
     var sortSheet by remember { mutableStateOf(false) }
     var tagSheet by remember { mutableStateOf(false) }
     // 長押しで選ぶ（連絡先と同じ）。members は「ラベルに入れる名刺を選ぶ」状態
