@@ -36,6 +36,8 @@ import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
+import androidx.lifecycle.withResumed
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material.icons.filled.Contacts
@@ -154,6 +156,7 @@ fun ListScreen(
     var session by remember { mutableStateOf(listOf<Long>()) }   // 保存できた名刺
     var shots by remember { mutableIntStateOf(0) }                // 撮った枚数（読み取りは裏で進む）
     val scope = rememberCoroutineScope()
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
     lateinit var scannerRef: CardScanner
     fun finishSession() {
         val n = shots; shots = 0
@@ -172,7 +175,8 @@ fun ListScreen(
             shots += 1
             if (shots == 1) session = emptyList()
             vm.addFromImages(uris) { ids -> session = session + ids }
-            scannerRef.scan()
+            // 撮影画面がカメラを手放しきる前に開くとカメラが映らないため、アプリの画面に戻ってから少し待って開く
+            scope.launch { lifecycle.withResumed {}; delay(700); scannerRef.scan() }
         } else vm.addFromImages(uris) { ids ->
             if (ids.isNotEmpty()) {
                 vm.filter.value = Filter(reviewOnly = true); tab = 0
