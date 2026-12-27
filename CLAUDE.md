@@ -15,3 +15,8 @@
 - 変更したら `./gradlew testDebugUnitTest assembleDebug` を通す。読み取りの規則（`CardParser`）を変えたら `CardParserTest` に例を足す
 - リリースは README の「リリース」の手順（Actions の Release を手動実行）
 - AI 向けの仕様書は `docs/ai/spec.md`（アプリが同期先に `仕様.md` として配る）。データの形・同期・AI への決まりを変えたら、ここも直し、「仕様の版」を上げて「版の記録」に1行足す
+
+## 共通の知識（knowledge）
+- 作業を始めるとき、非公開の Barista9409/knowledge を用意して（なければ `add_repo` で push できる形で追加し、clone。あれば `git pull`）、`README.md` と `rules.md` を読む。`topics/` は関係するものだけ読む
+- ほかのアプリでも役に立つことが分かったら、knowledge の README の書き方に従って書き、push する（許可は取らなくてよい）
+- knowledge が使えないときは、そのことを一言伝えて作業を続ける。公開リポジトリに knowledge の中身を写さない
