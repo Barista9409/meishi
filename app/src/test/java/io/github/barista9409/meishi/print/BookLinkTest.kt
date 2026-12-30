@@ -12,8 +12,8 @@ class BookLinkTest {
     private fun e(id: String, family: String, given: String, a: Pair<String, List<String>>, link: String = "") =
         Book.Entry(id, link, family, given, postal = a.first, address = a.second)
 
-    private fun c(key: String, family: String, given: String, a: Pair<String, List<String>>, more: List<Pair<String, List<String>>> = emptyList()) = BookLink.Contact(
-        Atena(key, "$family $given", a.first, a.second, "", "", family, given, emptyList(), "様", contactId = 1), listOf(a) + more, setOf("$family $given"))
+    private fun c(key: String, family: String, given: String, a: Pair<String, List<String>>) = BookLink.Contact(
+        Atena(key, "$family $given", a.first, a.second, "", "", family, given, emptyList(), "様", contactId = 1), setOf("$family $given"))
 
     private fun groups(es: List<Book.Entry>, cs: List<BookLink.Contact>) = BookLink.groups(Book(year = 2027, entries = es), cs)
 
@@ -24,7 +24,7 @@ class BookLinkTest {
             val entry = e("1", "見本", "太郎", x, "c:1"); val contact = c("c:1", family, "太郎", y)
             val item = groups(listOf(entry), listOf(contact)).let { it.differ + it.same }.single()
             val (e2, c2) = BookLink.settle(entry, contact.atena, fromBook, item.diffs)
-            val after = BookLink.Contact(c2, listOf(c2.postal to c2.address), setOf(c2.family + c2.given))
+            val after = BookLink.Contact(c2, setOf(c2.family + c2.given))
             assertEquals("$x / $y / $family / $fromBook", emptyList<String>(), BookLink.differences(e2, after))
         }
     }
@@ -34,14 +34,26 @@ class BookLinkTest {
         assertEquals(a1.second, e2.address); assertEquals(a1.second, c2.address); assertEquals(a1.first, c2.postal)
     }
 
-    /** 連絡先に住所がいくつもあれば、どれかと同じなら同じ。名前だけ違うときに住所は書き換えない */
-    @Test fun manyAddresses() {
-        val entry = e("1", "見本", "太郎", a2, "c:1")
-        assertEquals(1, groups(listOf(entry), listOf(c("c:1", "見本", "太郎", a1, listOf(a2)))).same.size)
-        val item = groups(listOf(entry), listOf(c("c:1", "旧姓", "太郎", a1, listOf(a2)))).differ.single()
-        assertEquals(listOf("名前"), item.diffs)
+    /** 同じ人がアカウントごとにいて住所が違うとき、画面に出した行を直せば同じになる（読むだけの行は選ばない） */
+    @Test fun twoAccountsWithDifferentAddresses() {
+        fun post(raw: Long, a: Pair<String, List<String>>, home: Boolean = true) = Sources.Post(1, raw, raw * 10, home, a.first, a.second.joinToString(" "))
+        val entry = e("1", "見本", "太郎", a1, "c:1"); val base = c("c:1", "見本", "太郎", a2)
+        val rows = listOf(post(1, a2), post(2, a2), post(3, a1), post(4, a1, home = false))
+        val shown = BookLink.shown(base.atena, rows, setOf(2, 3, 4))
+        assertEquals(a2.first, shown.postal)
+        val item = groups(listOf(entry), listOf(BookLink.Contact(shown))).differ.single()
         val (e2, c2) = BookLink.settle(entry, item.contact!!, true, item.diffs)
-        assertEquals(a1.second, c2.address); assertEquals("見本", c2.family); assertEquals(a2.second, e2.address)
+        val fixed = rows.map { if (it.raw == 2L) it.copy(zip = c2.postal, address = c2.address.joinToString(" ")) else it }
+        assertEquals(emptyList<String>(), BookLink.differences(e2, BookLink.Contact(BookLink.shown(base.atena, fixed, setOf(2, 3, 4)))))
+    }
+
+    /** 名前だけ違うときに住所は書き換えない */
+    @Test fun onlyNameDiffers() {
+        val entry = e("1", "見本", "太郎", a1, "c:1"); val written = "1000001" to listOf("見本区1丁目2番3号見本ビル5")
+        val item = groups(listOf(entry), listOf(c("c:1", "旧姓", "太郎", written))).differ.single()
+        assertEquals(listOf("名前"), item.diffs)
+        val c2 = BookLink.settle(entry, item.contact!!, true, item.diffs).second
+        assertEquals("見本", c2.family); assertEquals(written.second, c2.address)
     }
 
     /** 住所が同じだけの家族の連絡先とは組にしない（前の版でつながっていたら外す） */
