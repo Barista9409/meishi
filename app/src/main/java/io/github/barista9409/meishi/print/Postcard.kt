@@ -22,7 +22,7 @@ data class Sender(
 
 /**
  * はがきの表（宛名面）を描く。単位は mm（はがき 100×148mm、左上が原点）。
- * 郵便番号の枠の位置は日本郵便の決まりに合わせ、プリンターのずれは offset（mm）で直す
+ * 郵便番号の枠の位置は日本郵便の決まりに合わせ、プリンターのずれは offset（mm）、縮んで刷られる分は zoom（倍率）で直す
  */
 object Postcard {
     const val W = 100f
@@ -31,9 +31,9 @@ object Postcard {
     /** 受取人の郵便番号の枠（左端の x、mm）。上から 12mm、幅 5.7mm、高さ 8mm */
     private val TO_BOX_X = floatArrayOf(44.3f, 51.3f, 58.3f, 65.8f, 72.6f, 79.4f, 86.2f)
     private const val TO_BOX_Y = 12f; private const val TO_BOX_W = 5.7f; private const val TO_BOX_H = 8f
-    /** 差出人の郵便番号の枠（左下） */
+    /** 差出人の郵便番号の枠（左下）。上下の位置は 2027年用の年賀はがきの実物で測った（枠は上から 123.2〜129.7mm） */
     private val FROM_BOX_X = floatArrayOf(5.8f, 9.8f, 13.8f, 18.6f, 22.6f, 26.6f, 30.6f)
-    private const val FROM_BOX_Y = 128f; private const val FROM_BOX_W = 4f; private const val FROM_BOX_H = 6.5f
+    private const val FROM_BOX_Y = 123.2f; private const val FROM_BOX_W = 4f; private const val FROM_BOX_H = 6.5f
 
     /** 縦書きで横に倒す文字 */
     private const val ROTATE = "ー―－-‐−～〜…‥（）()「」『』【】［］[]〈〉《》＝=→←"
@@ -79,8 +79,14 @@ object Postcard {
         }.getOrNull() ?: Typeface.create(if (id == "sans") Typeface.SANS_SERIF else Typeface.SERIF, Typeface.NORMAL)
     }
 
-    /** 宛名面を描く。canvas は 1mm = scale ピクセル */
-    fun draw(canvas: Canvas, a: Atena, s: Sender, tf: Typeface, scale: Float, offsetX: Float = 0f, offsetY: Float = 0f, guides: Boolean = false) {
+    /**
+     * 直しを入れた位置（mm）：はがきのまん中（center）から zoom 倍に広げる。プリンターが余白の分だけ縮めて刷ると、ちょうど元の位置に戻る。
+     * offset は縮んだあとの紙の上での mm
+     */
+    internal fun corrected(v: Float, center: Float, zoom: Float, offset: Float): Float = center + (v - center + offset) * zoom
+
+    /** 宛名面を描く。canvas は 1mm = scale ピクセル。zoom は大きさの直し（1 = そのまま） */
+    fun draw(canvas: Canvas, a: Atena, s: Sender, tf: Typeface, scale: Float, offsetX: Float = 0f, offsetY: Float = 0f, guides: Boolean = false, zoom: Float = 1f) {
         canvas.save()
         canvas.scale(scale, scale)
         val ink = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.BLACK; typeface = tf }
@@ -91,7 +97,8 @@ object Postcard {
             FROM_BOX_X.forEach { canvas.drawRect(it, FROM_BOX_Y, it + FROM_BOX_W, FROM_BOX_Y + FROM_BOX_H, red) }
             canvas.drawRect(8f, 8f, 30f, 34f, red)   // 切手の場所
         }
-        canvas.translate(offsetX, offsetY)
+        canvas.translate(corrected(0f, W / 2, zoom, offsetX), corrected(0f, H / 2, zoom, offsetY))
+        canvas.scale(zoom, zoom)
 
         // 郵便番号
         Atena.digits(a.postal).take(7).forEachIndexed { i, ch -> centered(canvas, ch.toString(), TO_BOX_X[i] + TO_BOX_W / 2, TO_BOX_Y + TO_BOX_H / 2, 5.6f, ink) }

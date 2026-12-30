@@ -1181,6 +1181,7 @@ private fun PreviewPane(list: List<Atena>, store: PrintStore, sender: Sender, ti
     BackHandler(onBack = onBack)
     var ox by remember { mutableFloatStateOf(store.offsetX) }
     var oy by remember { mutableFloatStateOf(store.offsetY) }
+    var zoom by remember { mutableStateOf(store.zoomPercent) }
     var font by remember { mutableStateOf(Postcard.usable(ctx, store.font)) }
     var fonts by remember { mutableStateOf(Postcard.fonts(ctx)) }
     var grid by rememberSaveable { mutableStateOf(false) }
@@ -1204,7 +1205,7 @@ private fun PreviewPane(list: List<Atena>, store: PrintStore, sender: Sender, ti
     val pager = rememberPagerState(initialPage = page0.coerceIn(0, (list.size - 1).coerceAtLeast(0))) { list.size }
     val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { uri ->
         if (uri != null) scope.launch {
-            val ok = withContext(Dispatchers.IO) { runCatching { ctx.contentResolver.openOutputStream(uri)!!.use { PrintDoc.write(ctx, list, sender, ox, oy, it, font) } }.isSuccess }
+            val ok = withContext(Dispatchers.IO) { runCatching { ctx.contentResolver.openOutputStream(uri)!!.use { PrintDoc.write(ctx, list, sender, ox, oy, it, font, zoom / 100f) } }.isSuccess }
             Toast.makeText(ctx, if (ok) "PDF を保存しました（${list.size}枚）" else "PDF を保存できませんでした", Toast.LENGTH_SHORT).show()
         }
     }
@@ -1278,9 +1279,18 @@ private fun PreviewPane(list: List<Atena>, store: PrintStore, sender: Sender, ti
             Nudge("↓", c) { oy += 0.5f; store.offsetY = oy }
             Text("%+.1f, %+.1f mm".format(ox, oy), color = c.sub, fontSize = 12.sp, modifier = Modifier.padding(start = 6.dp))
         }
+        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("大きさの直し", color = c.label, fontSize = 15.sp)
+                Text("縮んで刷られるときに大きくします（見本は変わりません）", color = c.sub, fontSize = 12.sp)
+            }
+            Nudge("−", c) { zoom = (zoom - 1).coerceAtLeast(90); store.zoomPercent = zoom }
+            Nudge("＋", c) { zoom = (zoom + 1).coerceAtMost(120); store.zoomPercent = zoom }
+            Text("$zoom%", color = c.sub, fontSize = 12.sp, modifier = Modifier.padding(start = 6.dp))
+        }
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             OutlinedButton(onClick = { save.launch("宛名_$title.pdf") }, modifier = Modifier.weight(1f)) { Text("PDF で保存") }
-            Button(onClick = { PrintDoc.print(ctx, list, sender, ox, oy, "宛名_$title", font) }, modifier = Modifier.weight(1f)) { Text("印刷する") }
+            Button(onClick = { PrintDoc.print(ctx, list, sender, ox, oy, "宛名_$title", font, zoom / 100f) }, modifier = Modifier.weight(1f)) { Text("印刷する") }
         }
         // 刷り終わったら、この人たちに「送った」の記録を付ける
         var marked by remember { mutableStateOf(false) }

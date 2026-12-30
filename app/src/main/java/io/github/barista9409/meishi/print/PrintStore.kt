@@ -33,6 +33,8 @@ class PrintStore(context: Context) {
     /** 印刷のずれの直し（mm。右・下が +） */
     var offsetX: Float get() = p.getFloat("ox", 0f); set(v) { p.edit().putFloat("ox", v).apply() }
     var offsetY: Float get() = p.getFloat("oy", 0f); set(v) { p.edit().putFloat("oy", v).apply() }
+    /** 印刷の大きさの直し（%）。プリンターが余白の分だけ縮めて刷るとき、その分大きく送る */
+    var zoomPercent: Int get() = p.getInt("zoom", 100); set(v) { p.edit().putInt("zoom", v).apply() }
 
     /** 編集で「連絡先（名刺）も直す」を選んだか（次に開いたときも同じほうを選んでおく） */
     var toSource: Boolean get() = p.getBoolean("to_source", true); set(v) { p.edit().putBoolean("to_source", v).apply() }

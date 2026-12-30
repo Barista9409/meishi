@@ -19,13 +19,13 @@ object PrintDoc {
     private const val PT = 72f / 25.4f
 
     /** はがき1枚1ページの PDF を書く */
-    fun write(context: Context, list: List<Atena>, sender: Sender, offsetX: Float, offsetY: Float, out: OutputStream, font: String = Postcard.DEFAULT_FONT) {
+    fun write(context: Context, list: List<Atena>, sender: Sender, offsetX: Float, offsetY: Float, out: OutputStream, font: String = Postcard.DEFAULT_FONT, zoom: Float = 1f) {
         val tf = Postcard.typeface(context, font)
         val doc = PdfDocument()
         try {
             list.forEachIndexed { i, a ->
                 val page = doc.startPage(PdfDocument.PageInfo.Builder((Postcard.W * PT).toInt(), (Postcard.H * PT).toInt(), i + 1).create())
-                Postcard.draw(page.canvas, a, sender, tf, PT, offsetX, offsetY)
+                Postcard.draw(page.canvas, a, sender, tf, PT, offsetX, offsetY, zoom = zoom)
                 doc.finishPage(page)
             }
             doc.writeTo(out)
@@ -33,7 +33,7 @@ object PrintDoc {
     }
 
     /** 印刷の画面を開く（用紙ははがきを選んでおく） */
-    fun print(context: Context, list: List<Atena>, sender: Sender, offsetX: Float, offsetY: Float, title: String, font: String = Postcard.DEFAULT_FONT) {
+    fun print(context: Context, list: List<Atena>, sender: Sender, offsetX: Float, offsetY: Float, title: String, font: String = Postcard.DEFAULT_FONT, zoom: Float = 1f) {
         val pm = context.getSystemService(Context.PRINT_SERVICE) as PrintManager
         val attrs = PrintAttributes.Builder().setMediaSize(PrintAttributes.MediaSize.JPN_HAGAKI)
             .setMinMargins(PrintAttributes.Margins.NO_MARGINS).setColorMode(PrintAttributes.COLOR_MODE_MONOCHROME).build()
@@ -44,7 +44,7 @@ object PrintDoc {
             }
 
             override fun onWrite(pages: Array<out PageRange>, dest: ParcelFileDescriptor, cancel: CancellationSignal, cb: WriteResultCallback) {
-                runCatching { FileOutputStream(dest.fileDescriptor).use { write(context, list, sender, offsetX, offsetY, it, font) } }
+                runCatching { FileOutputStream(dest.fileDescriptor).use { write(context, list, sender, offsetX, offsetY, it, font, zoom) } }
                     .onSuccess { cb.onWriteFinished(arrayOf(PageRange.ALL_PAGES)) }
                     .onFailure { cb.onWriteFailed(it.message) }
             }
