@@ -74,4 +74,11 @@ class BookLinkTest {
         val g = groups(listOf(e("1", "見本", "太郎", a1), e("2", "見本", "太郎", a2)), listOf(c("c:1", "見本", "太郎", a1)))
         assertEquals(listOf("1"), g.same.map { it.entry.id }); assertTrue(g.differ.isEmpty() && g.missing.isEmpty()); assertEquals(listOf("2"), g.twice.map { it.id })
     }
+
+    /** 本人が直した印は7日で消える。壊れていても空として読む */
+    @Test fun ownEdits() {
+        val day = 24L * 3600 * 1000
+        assertEquals(setOf(2L), io.github.barista9409.meishi.contacts.OwnEdits.parse("""{"1":${day},"2":${9 * day}}""", 10 * day).keys)
+        assertTrue(io.github.barista9409.meishi.contacts.OwnEdits.parse("x", 0).isEmpty())
+    }
 }

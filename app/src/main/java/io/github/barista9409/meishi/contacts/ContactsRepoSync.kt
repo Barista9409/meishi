@@ -109,6 +109,8 @@ class ContactsRepoSync(private val context: Context) {
         // ラベルをメモのハッシュタグへ写してから読む（一度だけ）。写す前に読むと、ラベルが外れたように GitHub へ送ってしまう
         Labels(context).migrate()
         val raws = device.readAll().filter { settings.accountOn(it.acc.folder, it.acc.isApp) }
+        // 本人がこのアプリで直した連絡先（端末を読んだあとに見る。印は書く前に付けるので、読んだ中身に直しが入っていれば印も必ずある）
+        val own = OwnEdits.get(context)
         val all = device.accounts()
         val accounts = all.filterValues { settings.accountOn(it.folder, it.isApp) }
         val offFolders = all.keys - accounts.keys
@@ -239,14 +241,19 @@ class ContactsRepoSync(private val context: Context) {
         // 巻き戻り：端末の変化が、前に GitHub からの直しで消えた中身へ戻っただけなら（Google の同期で古い中身に戻った など）、
         // GitHub へは送らず、GitHub の中身で端末を直す（端末の中身は「最近の変更」に残り、30日は戻せる）
         val reverts = mutableSetOf<String>()
+        val ownDone = mutableSetOf<Long>()
         for (id in ids) {
             val a = actions[id]
             if (state[id] == null || remote[id] == null || devs[id] == null) continue
             if (a != ContactsPlan.Action.PUSH && !(a == ContactsPlan.Action.BOTH && fetched[id]?.let { it.updatedAt <= devs[id]!!.data.updatedAt } == true)) continue
             if (devs[id]!!.dev.readOnly) continue
+            val mine = devs[id]!!.raw.rawId in own
+            if (mine) ownDone += devs[id]!!.raw.rawId
             val keys = removed.get(id)
             if (keys.isEmpty() && removed.isEmpty()) continue
             val rd = fetched[id] ?: runCatching { ContactData.fromJson(JSONObject(gh.blob(remote[id]!!.sha).toString(Charsets.UTF_8)), id) }.getOrNull() ?: continue
+            // 本人が選んで入れた中身は、前に GitHub からの直しで消えたものと同じでも巻き戻りではない（戻さずに GitHub へ送る）
+            if (mine) { ContactsPlan.tokens(devs[id]!!.data).let { t -> listOf(id, MirrorPlan.nameKey(rd), MirrorPlan.nameKey(devs[id]!!.data)).forEach { removed.forget(it, t) } }; continue }
             if (ContactsPlan.isRevert(devs[id]!!.data, rd, keys + removed.get(MirrorPlan.nameKey(rd)))) { fetched[id] = rd; reverts += id }
         }
         r.reverted = reverts.size
@@ -384,6 +391,7 @@ class ContactsRepoSync(private val context: Context) {
         log.add(logs)
         saveState(state)
         removed.save()
+        OwnEdits.done(context, ownDone, own)
         return r to {
             val s = loadState()
             after.forEach { (k, v) -> if (v == null) s.remove(k) else s[k] = v }
@@ -520,6 +528,11 @@ class ContactsRepoSync(private val context: Context) {
             val m = map.getOrPut(key) { mutableMapOf() }
             tokens.forEach { m[it] = now }
             dirty = true
+        }
+        fun forget(key: String, tokens: Set<String>) {
+            val m = map[key] ?: return
+            if (m.keys.removeAll(tokens)) dirty = true
+            if (m.isEmpty()) map.remove(key)
         }
         fun save() {
             if (!dirty) return

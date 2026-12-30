@@ -63,6 +63,7 @@ object ContactWrite {
             }
         }
         if (ops.isEmpty()) return true
+        io.github.barista9409.meishi.contacts.OwnEdits.mark(context, raws)
         cr.applyBatch(ContactsContract.AUTHORITY, ops)
         return true
     }
