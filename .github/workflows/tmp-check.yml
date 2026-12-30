@@ -1,7 +1,7 @@
 name: tmp-check
 on:
   push:
-    branches: [tmp/check-same-person]
+    branches: [tmp/check-booklink]
 permissions:
   contents: read
 jobs:
