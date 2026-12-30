@@ -55,7 +55,6 @@ import io.github.barista9409.meishi.print.Nenga
 import io.github.barista9409.meishi.print.NengaRow
 import io.github.barista9409.meishi.print.TableFile
 import io.github.barista9409.meishi.print.Postcard
-import io.github.barista9409.meishi.print.SamePerson
 import io.github.barista9409.meishi.print.PrintDoc
 import io.github.barista9409.meishi.print.PrintStore
 import io.github.barista9409.meishi.print.Sender
@@ -388,7 +387,9 @@ private fun BookScreen(book: Book, books: List<Book>, people: List<ContactsReade
             // 連絡先・名刺から、名前・住所を写して足す
             val es = withContext(Dispatchers.IO) {
                 runCatching {
-                    picked.map { Book.Entry.of(it.with(store.fix(it.key))) }
+                    val ps = people.orEmpty().filter { p -> picked.any { it == "c:${p.lookupKey}" } }
+                    val a = Sources.fromContacts(ctx, ps).associateBy { it.key } + Sources.fromCards(cards.filter { cd -> "n:${cd.uid}" in picked }).associateBy { it.key }
+                    picked.mapNotNull { k -> a[k]?.let { Book.Entry.of(it.with(store.fix(it.key))) } }
                 }.getOrDefault(emptyList())
             }.map { e -> e.copy(labels = ls, got = if (got) setOf(Book.BOOK) else emptySet()) }
             onSave(book.add(es))
@@ -434,7 +435,7 @@ private fun shareBook(ctx: android.content.Context, book: Book, fileName: String
 
 /**
  * 連絡先と比べる：「連絡先にない人」と「名前・郵便番号・住所が違う人」を分けて出す。
- * ない人は選んで連絡先に足す。違う人は、帳面の内容を連絡先へ書くか、連絡先の内容を帳面に写すかを1人ずつ選ぶ
+ * ない人は選んで連絡先に足す。違う人は、帳面と連絡先のどちらにそろえるかを1人ずつ選ぶ
  * （まとめて反映するボタンは、押し間違えると全員が書き換わるので置かない）
  */
 @Composable
@@ -450,15 +451,20 @@ private fun LinkPane(book: Book, people: List<ContactsReader.Person>, c: Ios, on
         groups = withContext(Dispatchers.IO) { runCatching { link.compare(cur, ContactsReader(ctx).all()) }.getOrNull() }
         // 見つかった人はつないでおく
         val g = groups ?: return@LaunchedEffect
-        val found = (g.differ + g.same).filter { it.contact != null && it.entry.link != it.contact.key }
-        if (found.isNotEmpty()) { cur = found.fold(cur) { b, it -> b.update(it.entry.id) { e -> e.copy(link = it.contact!!.key) } }; onSave(cur) }
+        val found = (g.differ + g.same).filter { it.entry.link != it.contact!!.key }
+        if (found.isNotEmpty() || g.unlink.isNotEmpty()) {
+            cur = found.fold(cur) { b, it -> b.update(it.entry.id) { e -> e.copy(link = it.contact!!.key) } }
+            // 同じ家の別の人などにつながっていた人は、つながりを外す（その人の連絡先を書き換えないように）
+            cur = g.unlink.fold(cur) { b, id -> b.update(id) { e -> e.copy(link = "") } }
+            onSave(cur)
+        }
     }
     val accounts = remember { runCatching { io.github.barista9409.meishi.contacts.DeviceContacts(ctx).accounts().values.toList() }.getOrDefault(emptyList()) }
     var acc by remember { mutableStateOf(accounts.firstOrNull { it.type == io.github.barista9409.meishi.contacts.ContactsSync.GOOGLE } ?: accounts.firstOrNull()) }
     var picked by remember { mutableStateOf(setOf<String>()) }
     var busy by remember { mutableStateOf(false) }
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
-    fun run(msg: String, work: () -> Book) {
+    fun run(msg: String, failed: String = "できませんでした", work: () -> Book?) {
         if (busy) return
         busy = true
         scope.launch {
@@ -466,12 +472,14 @@ private fun LinkPane(book: Book, people: List<ContactsReader.Person>, c: Ios, on
             busy = false
             if (r != null) { cur = r; onSave(r) }
             io.github.barista9409.meishi.sync.SyncWorker.requestSoon(ctx)
-            Toast.makeText(ctx, if (r != null) msg else "できませんでした", Toast.LENGTH_SHORT).show()
+            Toast.makeText(ctx, if (r != null) msg else failed, Toast.LENGTH_SHORT).show()
             picked = emptySet(); version++
         }
     }
-    fun toContact(item: BookLink.Item) = run("1人の連絡先を直しました") { link.toContact(item.entry, item.contact!!); cur }
-    fun toBook(item: BookLink.Item) = run("1人を連絡先に合わせました") { cur.update(item.entry.id) { e -> BookLink.fromContact(e, item.contact!!) } }
+    fun settle(item: BookLink.Item, fromBook: Boolean) = run(
+        "「${item.entry.name}」を${if (fromBook) "帳面" else "連絡先"}の内容にそろえました", "「${item.entry.name}」の連絡先は書き換えられませんでした（読むだけの連絡先です）") {
+        link.apply(item, fromBook)?.let { e -> cur.update(e.id) { e } }
+    }
     Column(Modifier.fillMaxSize().background(c.grouped).statusBarsPadding().navigationBarsPadding()) {
         Row(Modifier.fillMaxWidth().padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
             TextButton(onClick = onBack) { Text("< 戻る") }
@@ -484,10 +492,11 @@ private fun LinkPane(book: Book, people: List<ContactsReader.Person>, c: Ios, on
         if (busy) LinearProgressIndicator(Modifier.fillMaxWidth()) else Spacer(Modifier.height(4.dp))
         LazyColumn(Modifier.weight(1f).padding(horizontal = 16.dp), state = listState) {
             item {
-                Text("同じ ${g.same.size}人・違う ${g.differ.size}人・連絡先にない ${g.missing.size}人" + if (g.cards > 0) "（名刺の人 ${g.cards}人は比べていません）" else "",
+                Text("同じ ${g.same.size}人・違う ${g.differ.size}人・連絡先にない ${g.missing.size}人" + (if (g.cards > 0) "（名刺の人 ${g.cards}人は比べていません）" else "") +
+                    (if (g.twice.isNotEmpty()) "\n帳面に同じ名前が2回ある人は、1人目だけ比べています（${g.twice.joinToString("・") { it.name }}）" else ""),
                     color = c.sub, fontSize = 13.sp, modifier = Modifier.padding(vertical = 8.dp))
                 Text("名前・郵便番号・住所が違う人（${g.differ.size}人）", color = c.label, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 8.dp))
-                Text("正しいほうの「こちらを反映」を押すと、もう片方がそれに直ります", color = c.sub, fontSize = 12.sp)
+                Text("正しいほうの「こちらを反映」を押すと、もう片方がそれに直ります（空の項目は、もう片方の内容で埋めます）", color = c.sub, fontSize = 12.sp)
             }
             items(g.differ, key = { "d" + it.entry.id }) { it ->
                 val e = it.entry; val a = it.contact!!
@@ -506,8 +515,8 @@ private fun LinkPane(book: Book, people: List<ContactsReader.Person>, c: Ios, on
                             Button(onClick = onPick, Modifier.padding(start = 8.dp), contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)) { Text("こちらを\n反映", fontSize = 12.sp, textAlign = TextAlign.Center, lineHeight = 14.sp) }
                         }
                     }
-                    side("帳面", c.blue, e.postal, e.address) { toContact(it) }
-                    side("連絡先", Color(0xFF34C759), a.postal, a.address) { toBook(it) }
+                    side("帳面", c.blue, e.postal, e.address) { settle(it, true) }
+                    side("連絡先", Color(0xFF34C759), a.postal, a.address) { settle(it, false) }
                 }
             }
             item {
@@ -673,26 +682,18 @@ private fun PrintSetup(book: Book, store: PrintStore, c: Ios, initial: String?, 
 @OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 private fun AddPeopleSheet(book: Book, people: List<ContactsReader.Person>, cards: List<io.github.barista9409.meishi.data.Card>, sel: String?, c: Ios,
-                           onDismiss: () -> Unit, onNew: () -> Unit, onDone: (List<Atena>, List<String>, Boolean) -> Unit) {
-    val ctx = LocalContext.current
+                           onDismiss: () -> Unit, onNew: () -> Unit, onDone: (List<String>, List<String>, Boolean) -> Unit) {
     var q by remember { mutableStateOf("") }
     var picked by remember { mutableStateOf(listOf<String>()) }
     var labels by remember { mutableStateOf(listOfNotNull(sel)) }
     var got by remember { mutableStateOf(false) }
     val have = book.entries.map { it.link }.toSet()
-    // 同じ人（アカウントごとの連絡先、連絡先と名刺）は1人にまとめて出す
-    var all by remember { mutableStateOf<List<SamePerson.Group>?>(null) }
-    LaunchedEffect(people, cards) {
-        all = withContext(Dispatchers.IO) {
-            val cs = runCatching { SamePerson.ofContacts(people, Sources.fromContacts(ctx, people)) }.getOrDefault(emptyList())
-            SamePerson.group(cs + SamePerson.ofCards(cards))
-        }
+    val all = remember(people, cards) {
+        people.map { Triple("c:${it.lookupKey}", it.name, it.search + " " + it.labels.joinToString(" ")) } +
+            cards.map { Triple("n:${it.uid}", it.name.ifBlank { it.company }, "${it.name} ${it.company} ${it.tags}（名刺）") }
     }
     val nq = io.github.barista9409.meishi.data.Normalizer.forSearch(q)
-    val shown = remember(all, nq, have) {
-        all.orEmpty().filter { g -> g.keys.none { it in have } && g.atena.label.isNotBlank() &&
-            (nq.isBlank() || io.github.barista9409.meishi.data.Normalizer.forSearch(g.search).contains(nq)) }.take(200)
-    }
+    val shown = all.filter { (k, n, s) -> k !in have && n.isNotBlank() && (nq.isBlank() || s.contains(nq) || io.github.barista9409.meishi.data.Normalizer.forSearch(s).contains(nq)) }.take(200)
     ModalBottomSheet(onDismissRequest = onDismiss, containerColor = c.grouped) {
         Column(Modifier.fillMaxWidth().fillMaxHeight(0.85f).padding(horizontal = 16.dp)) {
             TextButton(onClick = onNew) { Text("＋ 連絡先にない人を新しく書く") }
@@ -707,22 +708,16 @@ private fun AddPeopleSheet(book: Book, people: List<ContactsReader.Person>, card
                 Checkbox(got, { got = it }); Text("相手から届いた（「届いた」を付ける）", color = c.label, fontSize = 14.sp)
             }
             LazyColumn(Modifier.weight(1f)) {
-                if (all == null) item { Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() } }
-                items(shown, key = { it.keys.first() }) { g ->
-                    val k = g.keys.first(); val on = k in picked; val a = g.atena
+                items(shown, key = { it.first }) { (k, n, _) ->
+                    val on = k in picked
                     Row(Modifier.fillMaxWidth().clickable { picked = if (on) picked - k else picked + k }.padding(vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically) {
                         Checkbox(on, { picked = if (on) picked - k else picked + k })
-                        Column(Modifier.weight(1f)) {
-                            Text(a.label + if (k.startsWith("n:")) "（名刺）" else "", color = c.label, fontSize = 16.sp)
-                            // 同じ名前の別の人を見分けられるように
-                            val sub = (listOf(a.company) + a.address).filter { it.isNotBlank() }.joinToString(" ")
-                            if (sub.isNotEmpty()) Text(sub, color = c.sub, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
+                        Text(n + if (k.startsWith("n:")) "（名刺）" else "", color = c.label, fontSize = 16.sp)
                     }
                 }
             }
-            Button(onClick = { val by = all.orEmpty().associateBy { it.keys.first() }; onDone(picked.mapNotNull { by[it]?.atena }, labels, got) }, enabled = picked.isNotEmpty(), modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp)) { Text("${picked.size}人を足す") }
+            Button(onClick = { onDone(picked, labels, got) }, enabled = picked.isNotEmpty(), modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp)) { Text("${picked.size}人を足す") }
         }
     }
 }
@@ -853,10 +848,8 @@ private fun NewBookDialog(books: List<Book>, people: List<ContactsReader.Person>
                 onDone(b) {
                     when (from) {
                         0 -> s?.carryTo(k, o).orEmpty()
-                        2 -> SamePerson.group(
-                            if (ls == 0) people.filter { l in it.labels }.let { SamePerson.ofContacts(it, Sources.fromContacts(ctx, it)) }
-                            else SamePerson.ofCards(cards.filter { l in it.tagList })
-                        ).map { Book.Entry.of(it.atena).copy(labels = give) }
+                        2 -> if (ls == 0) Sources.fromContacts(ctx, people.filter { l in it.labels }).map { Book.Entry.of(it).copy(labels = give) }
+                             else Sources.fromCards(cards.filter { l in it.tagList }).map { Book.Entry.of(it).copy(labels = give) }
                         else -> emptyList()
                     }
                 }

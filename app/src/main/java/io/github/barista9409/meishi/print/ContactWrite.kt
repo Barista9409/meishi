@@ -44,17 +44,12 @@ object ContactWrite {
             Organization.COMPANY to after.company.ifBlank { null }, Organization.DEPARTMENT to after.department.ifBlank { null }))
         if (after.postal != before.postal || after.address != before.address) {
             // 宛名に使っていた住所（自宅を先に）を直す。なければ自宅として足す
-            // (raw, data ID, 種類, 住所の文)
-            val all = buildList {
-                cr.query(Data.CONTENT_URI, arrayOf(Data.RAW_CONTACT_ID, Data._ID, Data.DATA2, StructuredPostal.FORMATTED_ADDRESS),
-                    "${Data.MIMETYPE} = ? AND ${Data.RAW_CONTACT_ID} IN (${raws.joinToString(",")})", arrayOf(StructuredPostal.CONTENT_ITEM_TYPE), null)?.use { c ->
-                    while (c.moveToNext()) add(listOf(c.getLong(0), c.getLong(1), c.getInt(2), c.getString(3).orEmpty()))
-                }
-            }
-            val first = all.firstOrNull { it[2] == StructuredPostal.TYPE_HOME } ?: all.firstOrNull()
+            val all = Sources.posts(context, "${Data.RAW_CONTACT_ID} IN (${raws.joinToString(",")})")
+            fun same(a: Sources.Post, zip: String, address: List<String>) = Atena.digits(a.zip) == Atena.digits(zip) && BookLink.sameAddress(Atena.splitAddress(a.address), address)
+            val first = all.firstOrNull { same(it, before.postal, before.address) } ?: all.firstOrNull { it.home } ?: all.firstOrNull()
             // 同じ人がアカウントごとにいる（中身をそろえるアカウントなど）ときは、同じ住所をどのアカウントでもまとめて直す
-            val target = if (first == null) emptyList() else all.filter { it == first || io.github.barista9409.meishi.contacts.ContactsReader.sameText(it[3] as String, first[3] as String) }
-                .distinctBy { it[0] }.map { it[1] as Long }
+            val target = if (first == null) emptyList() else all.filter { it == first || same(it, first.zip, Atena.splitAddress(first.address)) }
+                .distinctBy { it.raw }.map { it.id }
             val street = after.address.filter { it.isNotBlank() }.joinToString(" ")
             val values = mapOf(
                 StructuredPostal.FORMATTED_ADDRESS to null, StructuredPostal.REGION to null, StructuredPostal.CITY to null, StructuredPostal.NEIGHBORHOOD to null,

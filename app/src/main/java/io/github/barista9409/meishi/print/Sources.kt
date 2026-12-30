@@ -10,6 +10,33 @@ import io.github.barista9409.meishi.data.Card
 
 /** 連絡先・名刺から宛名を作る */
 object Sources {
+    /** 連絡先の住所1行 */
+    data class Post(val contact: Long, val raw: Long, val id: Long, val home: Boolean, val zip: String, val address: String)
+
+    fun posts(context: Context, where: String? = null): List<Post> = buildList {
+        context.contentResolver.query(Data.CONTENT_URI,
+            arrayOf(Data.CONTACT_ID, Data.RAW_CONTACT_ID, Data._ID, Data.DATA1, Data.DATA2, Data.DATA4, Data.DATA7, Data.DATA8, Data.DATA9),
+            "${Data.MIMETYPE} = ?" + (where?.let { " AND $it" } ?: ""), arrayOf(StructuredPostal.CONTENT_ITEM_TYPE), "${Data._ID}")?.use { c ->
+            fun s(i: Int) = c.getString(i)?.trim().orEmpty()
+            while (c.moveToNext()) add(postOf(c.getLong(0), c.getLong(1), c.getLong(2), c.getInt(4), s(3), s(5), s(6), s(7), s(8)))
+        }
+    }
+
+    private fun postOf(contact: Long, raw: Long, id: Long, type: Int, formatted: String, street: String, city: String, region: String, zip: String) = Post(
+        contact, raw, id, type == StructuredPostal.TYPE_HOME, zip.ifEmpty { Regex("\\d{3}-?\\d{4}").find(formatted)?.value.orEmpty() },
+        (region + city + street).trim().ifEmpty { formatted.lines().firstOrNull().orEmpty() })
+
+    /** 連絡先ごとの、全部の名前（アカウントごとに違うことがある） */
+    fun names(context: Context): Map<Long, Set<String>> {
+        val out = mutableMapOf<Long, MutableSet<String>>()
+        context.contentResolver.query(Data.CONTENT_URI, arrayOf(Data.CONTACT_ID, Data.DATA1, Data.DATA2, Data.DATA3), "${Data.MIMETYPE} = ?",
+            arrayOf(StructuredName.CONTENT_ITEM_TYPE), null)?.use { c ->
+            while (c.moveToNext()) out.getOrPut(c.getLong(0)) { mutableSetOf() } +=
+                listOf(c.getString(1).orEmpty(), c.getString(3).orEmpty() + c.getString(2).orEmpty()).filter { it.isNotBlank() }
+        }
+        return out
+    }
+
     fun fromContacts(context: Context, people: List<ContactsReader.Person>): List<Atena> {
         if (people.isEmpty()) return emptyList()
         val ids = people.joinToString(",") { it.id.toString() }
@@ -20,7 +47,7 @@ object Sources {
         context.contentResolver.query(Data.CONTENT_URI,
             arrayOf(Data.CONTACT_ID, Data.MIMETYPE, Data.DATA1, Data.DATA2, Data.DATA3, Data.DATA4, Data.DATA5, Data.DATA7, Data.DATA8, Data.DATA9),
             "${Data.CONTACT_ID} IN ($ids) AND ${Data.MIMETYPE} IN (?,?,?)",
-            arrayOf(StructuredName.CONTENT_ITEM_TYPE, Organization.CONTENT_ITEM_TYPE, StructuredPostal.CONTENT_ITEM_TYPE), null)?.use { c ->
+            arrayOf(StructuredName.CONTENT_ITEM_TYPE, Organization.CONTENT_ITEM_TYPE, StructuredPostal.CONTENT_ITEM_TYPE), "${Data._ID}")?.use { c ->
             fun s(i: Int) = c.getString(i)?.trim().orEmpty()
             while (c.moveToNext()) {
                 val id = c.getLong(0)
@@ -34,10 +61,7 @@ object Sources {
                     StructuredPostal.CONTENT_ITEM_TYPE -> {
                         val isHome = c.getInt(3) == StructuredPostal.TYPE_HOME
                         if (id in post && (id in home || !isHome)) continue
-                        val parts = (s(8) + s(7) + s(5)).trim()
-                        val addr = parts.ifEmpty { s(2).lines().firstOrNull().orEmpty() }
-                        val zip = s(9).ifEmpty { Regex("\\d{3}-?\\d{4}").find(s(2))?.value.orEmpty() }
-                        post[id] = zip to addr
+                        post[id] = postOf(id, 0, 0, c.getInt(3), s(2), s(5), s(7), s(8), s(9)).let { it.zip to it.address }
                         if (isHome) home += id
                     }
                 }

@@ -129,10 +129,10 @@ class NengaTest {
     @Test fun compareWithContact() {
         val e = Book.Entry("a", family = "見本", given = "太郎", postal = "100-0001", address = listOf("東京都見本区1丁目2番3号"))
         val same = Atena("c:x", "見本 太郎", "1000001", listOf("見本区1-2-3"), "", "", "見本", "太郎", emptyList(), "様")
-        assertEquals(emptyList<String>(), BookLink.differences(e, same))
+        assertEquals(emptyList<String>(), BookLink.differences(e, BookLink.Contact(same)))
         val moved = same.copy(postal = "0600001", address = listOf("北海道見本市1"), family = "干物")
-        assertEquals(listOf("名前", "郵便番号", "住所"), BookLink.differences(e, moved))
-        val f = BookLink.fromContact(e.copy(honorific = "御家族様"), moved)
+        assertEquals(listOf("名前", "郵便番号", "住所"), BookLink.differences(e, BookLink.Contact(moved)))
+        val f = BookLink.settle(e.copy(honorific = "御家族様"), moved, false, listOf("名前", "郵便番号", "住所")).first
         assertEquals(listOf("干物", "0600001", "御家族様", "c:x"), listOf(f.family, f.postal, f.honorific, f.link))
     }
 

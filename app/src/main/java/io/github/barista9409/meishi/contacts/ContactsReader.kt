@@ -15,7 +15,6 @@ import android.provider.ContactsContract.Contacts
 import android.provider.ContactsContract.Data
 import android.provider.ContactsContract.RawContacts
 import io.github.barista9409.meishi.data.Normalizer
-import io.github.barista9409.meishi.print.SamePerson
 
 /**
  * 端末の連絡先（全アカウント）を読む。読むだけで、書き換えない。
@@ -57,8 +56,6 @@ class ContactsReader(private val context: Context) {
         /** 名刺から入れた連絡先なら、その名刺の uid */
         val cardUid: String?,
         val search: String,
-        /** 全部の電話番号（数字だけ）とメール（同じ人かを見るため） */
-        val ids: Set<String> = emptySet(),
     )
 
     data class Item(val kind: String, val value: String, val label: String)
@@ -89,7 +86,7 @@ class ContactsReader(private val context: Context) {
         // 所属先・最初の電話・最初のメール・名刺の印・よみ
         val company = mutableMapOf<Long, String>(); val phone = mutableMapOf<Long, String>(); val email = mutableMapOf<Long, String>()
         val card = mutableMapOf<Long, String>(); val extra = mutableMapOf<Long, StringBuilder>()
-        val labels = mutableMapOf<Long, MutableSet<String>>(); val ids = mutableMapOf<Long, MutableSet<String>>()
+        val labels = mutableMapOf<Long, MutableSet<String>>()
         cr.query(Data.CONTENT_URI, arrayOf(Data.CONTACT_ID, Data.MIMETYPE, Data.DATA1, Data.DATA9),
             "${Data.MIMETYPE} IN (?,?,?,?,?) AND $NOT_EXCLUDED",
             arrayOf(Organization.CONTENT_ITEM_TYPE, Phone.CONTENT_ITEM_TYPE, Email.CONTENT_ITEM_TYPE, Note.CONTENT_ITEM_TYPE, StructuredName.CONTENT_ITEM_TYPE), null)?.use { c ->
@@ -98,8 +95,8 @@ class ContactsReader(private val context: Context) {
                 val sb = extra.getOrPut(id) { StringBuilder() }
                 when (c.getString(1)) {
                     Organization.CONTENT_ITEM_TYPE -> { if (v.isNotBlank()) company.putIfAbsent(id, v); sb.append(' ').append(v) }
-                    Phone.CONTENT_ITEM_TYPE -> { phone.putIfAbsent(id, v); ids.getOrPut(id) { mutableSetOf() } += SamePerson.ids(listOf(v), emptyList()); sb.append(' ').append(v).append(' ').append(v.filter { it.isDigit() }) }
-                    Email.CONTENT_ITEM_TYPE -> { email.putIfAbsent(id, v); ids.getOrPut(id) { mutableSetOf() } += SamePerson.ids(emptyList(), listOf(v)); sb.append(' ').append(v) }
+                    Phone.CONTENT_ITEM_TYPE -> { phone.putIfAbsent(id, v); sb.append(' ').append(v).append(' ').append(v.filter { it.isDigit() }) }
+                    Email.CONTENT_ITEM_TYPE -> { email.putIfAbsent(id, v); sb.append(' ').append(v) }
                     Note.CONTENT_ITEM_TYPE -> {
                         MARK.find(v)?.let { card[id] = it.groupValues[1] }
                         // ラベルはメモのいちばん下のハッシュタグ
@@ -124,7 +121,6 @@ class ContactsReader(private val context: Context) {
                     accounts = accounts[id]?.toList().orEmpty(), labels = labels[id]?.toList().orEmpty(),
                     company = company[id].orEmpty(), phone = phone[id].orEmpty(), email = email[id].orEmpty(), cardUid = card[id],
                     search = Normalizer.forSearch("$name ${c.getString(3).orEmpty()} ${extra[id] ?: ""}"),
-                    ids = ids[id].orEmpty(),
                 )
             }
         }
