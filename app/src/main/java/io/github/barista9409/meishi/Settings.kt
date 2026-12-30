@@ -35,6 +35,10 @@ class Settings(context: Context) {
     var blockScreenshots: Boolean
         get() = p.getBoolean("block_screenshots", false)
         set(v) = p.edit { putBoolean("block_screenshots", v) }
+    /** 画面の明るさ（ThemeMode の名前。最初は端末の設定に合わせる） */
+    var themeMode: String
+        get() = p.getString("theme_mode", "").orEmpty()
+        set(v) = p.edit { putString("theme_mode", v) }
 
     var sortOrder: String
         get() = p.getString("sort", "met_desc").orEmpty()

@@ -71,6 +71,7 @@ class MainActivity : FragmentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         io.github.barista9409.meishi.ui.LabelStyle.load(this)
+        io.github.barista9409.meishi.ui.ThemeMode.current = io.github.barista9409.meishi.ui.ThemeMode.of(vm.settings.themeMode)
         applySecurity()
         locked = vm.settings.appLock && savedInstanceState == null
         openUpdate = intent.getBooleanExtra(EXTRA_OPEN_UPDATE, false)

@@ -23,6 +23,7 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.Contacts
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MoveToInbox
@@ -38,6 +39,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -266,6 +268,7 @@ fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit, onImport: () -> Unit, 
         "backup" -> "バックアップ"
         "contacts" -> "名刺を連絡先に入れる"
         "import" -> "取り込み"
+        "design" -> "画面のデザイン"
         "security" -> "セキュリティ"
         "update" -> "アップデート"
         "about" -> "このアプリについて"
@@ -311,6 +314,7 @@ fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit, onImport: () -> Unit, 
                 ) { page = "backup" }
                 NavRow(Icons.Default.History, "最近の変更", "AI から受け取った変更と、消した連絡先。30日は戻せます", onClick = onChanges)
                 Group("アプリ")
+                NavRow(Icons.Default.DarkMode, "画面のデザイン", ThemeMode.current.title) { page = "design" }
                 NavRow(Icons.Default.Lock, "セキュリティ", "開くときのロック：${onOff(appLock)}　スクリーンショットの禁止：${onOff(noScreenshot)}") { page = "security" }
                 NavRow(Icons.Default.SystemUpdate, "アップデート", "今の版 ${updater.currentVersionName}　毎日の確認：${onOff(autoCheck)}") { page = "update" }
                 NavRow(Icons.Default.Info, "このアプリについて", "人に教える・データの扱い・使っているライブラリ") { page = "about" }
@@ -443,6 +447,14 @@ fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit, onImport: () -> Unit, 
                 ClickRow("Wantedly People のデータを削除", "このアプリに取り込み済みの人を Wantedly のつながりから消します", onWantedlyDelete)
                 Section("ファイルから")
                 ClickRow("ファイルから取り込む", "CSV・vCard（.vcf）・CSV と画像の zip。このアプリのバックアップの復元は「バックアップ」から", onImport)
+            }
+
+            "design" -> ThemeMode.entries.forEach { m ->
+                val pick = { ThemeMode.current = m; settings.themeMode = m.name }
+                Row(Modifier.fillMaxWidth().clickable(onClick = pick).padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    RadioButton(ThemeMode.current == m, onClick = pick)
+                    Text(m.title, Modifier.padding(start = 8.dp), style = MaterialTheme.typography.bodyLarge)
+                }
             }
 
             "security" -> {
