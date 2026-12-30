@@ -57,6 +57,7 @@ import io.github.barista9409.meishi.print.TableFile
 import io.github.barista9409.meishi.print.Postcard
 import io.github.barista9409.meishi.print.PrintDoc
 import io.github.barista9409.meishi.print.PrintStore
+import io.github.barista9409.meishi.print.PrinterPreset
 import io.github.barista9409.meishi.print.Sender
 import io.github.barista9409.meishi.print.Sources
 import kotlinx.coroutines.Dispatchers
@@ -1271,6 +1272,18 @@ private fun PreviewPane(list: List<Atena>, store: PrintStore, sender: Sender, ti
         }
         Text(if (onEdit != null) "名前・敬称・連名・住所を直すときは、見本を押すか「この宛名を直す」。赤い枠は見本だけで印刷されません"
              else "赤い枠は見本だけで、印刷されません", Modifier.padding(horizontal = 16.dp, vertical = 4.dp), color = c.sub, fontSize = 12.sp)
+        // プリンターを選ぶと、大きさとずれの直しがまとめて入る（下で細かく動かすと選択は外れる。値は覚えておく）
+        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("プリンター", color = c.label, fontSize = 15.sp)
+            Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                PrinterPreset.ALL.forEach { pr ->
+                    FilterChip(pr.matches(zoom, ox, oy), onClick = {
+                        zoom = pr.zoomPercent; ox = pr.offsetX; oy = pr.offsetY
+                        store.zoomPercent = zoom; store.offsetX = ox; store.offsetY = oy
+                    }, label = { Text(pr.name, maxLines = 1) })
+                }
+            }
+        }
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("ずれの直し", color = c.label, fontSize = 15.sp, modifier = Modifier.weight(1f))
             Nudge("←", c) { ox -= 0.5f; store.offsetX = ox }
