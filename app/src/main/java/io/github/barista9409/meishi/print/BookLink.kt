@@ -5,6 +5,7 @@ import android.provider.ContactsContract
 import io.github.barista9409.meishi.contacts.ContactData
 import io.github.barista9409.meishi.contacts.ContactsReader
 import io.github.barista9409.meishi.contacts.DeviceContacts
+import io.github.barista9409.meishi.contacts.Labels
 
 /**
  * 帳面と連絡先を比べる。帳面の人を連絡先から探し（名前 → つながり → 郵便番号と住所）、
@@ -15,8 +16,8 @@ import io.github.barista9409.meishi.contacts.DeviceContacts
  * 「こちらを反映」を1回押したら、必ず同じになる（settle）
  */
 class BookLink(private val context: Context) {
-    /** 連絡先1人分。contact は宛名に使う名前・住所。posts は持っている全部の郵便番号と住所、names は全部の名前 */
-    data class Contact(val atena: Atena, val posts: List<Pair<String, List<String>>> = emptyList(), val names: Set<String> = emptySet())
+    /** 連絡先1人分。atena は比べて直す名前・住所、names は持っている全部の名前（アカウントごとに違うことがある） */
+    data class Contact(val atena: Atena, val names: Set<String> = emptySet())
 
     data class Item(val entry: Book.Entry, val found: Contact?) {
         val contact: Atena? get() = found?.atena
@@ -29,8 +30,9 @@ class BookLink(private val context: Context) {
     fun compare(book: Book, people: List<ContactsReader.Person>): Groups {
         val posts = Sources.posts(context).groupBy { it.contact }
         val names = Sources.names(context)
+        val writable = Labels(context).writableRaws(null).map { it.second }.toSet()
         val all = Sources.fromContacts(context, people).map { a ->
-            Contact(a, posts[a.contactId].orEmpty().map { it.zip to Atena.splitAddress(it.address) }, names[a.contactId].orEmpty() + a.label)
+            Contact(shown(a, posts[a.contactId].orEmpty(), writable), names[a.contactId].orEmpty() + a.label)
         }
         return groups(book, all)
     }
@@ -40,7 +42,7 @@ class BookLink(private val context: Context) {
         val c = item.contact ?: return null
         val (e, a) = settle(item.entry, c, fromBook, item.diffs)
         // 連絡先は、変わる項目があるときだけ書く
-        if (differences(e, Contact(c, item.found!!.posts, item.found.names)).isNotEmpty() && !ContactWrite.apply(context, c, a)) return null
+        if (differences(e, Contact(c, item.found!!.names)).isNotEmpty() && !ContactWrite.apply(context, c, a)) return null
         return e
     }
 
@@ -68,6 +70,16 @@ class BookLink(private val context: Context) {
             val x = norm(a.joinToString("")); val y = norm(b.joinToString(""))
             if (x.isEmpty() || y.isEmpty()) return x == y
             return x == y || x.endsWith(y) || y.endsWith(x)
+        }
+
+        /**
+         * 比べる住所：書き換えられる行のうち、自宅（なければ最初）。同じ人がアカウントごとにいて住所が違うとき、
+         * 比べる行と直す行が別だと、直しても「違う」のまま残る。ContactWrite はここで選んだ行を直す
+         */
+        fun shown(a: Atena, posts: List<Sources.Post>, writable: Set<Long>): Atena {
+            val w = posts.filter { it.raw in writable }
+            val p = w.firstOrNull { it.home } ?: w.firstOrNull() ?: return a
+            return a.copy(postal = p.zip, address = Atena.splitAddress(p.address))
         }
 
         /** 帳面の人と連絡先を組にして分ける */
@@ -103,15 +115,12 @@ class BookLink(private val context: Context) {
             return Groups(missing, differ, same, book.entries.size - entries.size, twice, missing.filter { it.entry.link in byLink }.map { it.entry.id }.toSet())
         }
 
-        /** 帳面の郵便番号と住所の組が、連絡先の住所のどれかと同じか */
-        private fun hasAddress(e: Book.Entry, c: Contact) = (c.posts + (c.atena.postal to c.atena.address))
-            .any { (zip, addr) -> Atena.digits(zip) == Atena.digits(e.postal) && sameAddress(addr, e.address) }
+        private fun hasAddress(e: Book.Entry, c: Contact) = Atena.digits(c.atena.postal) == Atena.digits(e.postal) && sameAddress(c.atena.address, e.address)
 
-        /** 帳面と連絡先で違う項目（名前・郵便番号・住所）。連絡先に住所や名前がいくつもあれば、どれかと同じなら同じ */
+        /** 帳面と連絡先で違う項目（名前・郵便番号・住所）。名前がアカウントごとに違うときは、どれかと同じなら同じ */
         fun differences(e: Book.Entry, c: Contact): List<String> = buildList {
             val n = Nenga.key(e.family + e.given)
             if (n != Nenga.key(c.atena.family + c.atena.given) && c.names.none { Nenga.key(it) == n }) add("名前")
-            if (hasAddress(e, c)) return@buildList
             if (Atena.digits(e.postal) != Atena.digits(c.atena.postal)) add("郵便番号")
             if (!sameAddress(e.address, c.atena.address)) add("住所")
         }
