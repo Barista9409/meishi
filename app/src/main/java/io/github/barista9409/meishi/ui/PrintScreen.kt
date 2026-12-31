@@ -1183,7 +1183,29 @@ private fun PreviewPane(list: List<Atena>, store: PrintStore, sender: Sender, ti
     var ox by remember { mutableFloatStateOf(store.offsetX) }
     var oy by remember { mutableFloatStateOf(store.offsetY) }
     var zoom by remember { mutableStateOf(store.zoomPercent) }
+    var printerChosen by remember { mutableStateOf(store.printerChosen) }
+    var fine by rememberSaveable { mutableStateOf(false) }
+    var printerDialog by remember { mutableStateOf(false) }
+    val askPrinter = PrinterPreset.shouldAsk(printerChosen, zoom, ox, oy)
+    fun choose(pr: PrinterPreset) {
+        zoom = pr.zoomPercent; ox = pr.offsetX; oy = pr.offsetY; printerChosen = true
+        store.zoomPercent = zoom; store.offsetX = ox; store.offsetY = oy; store.printerChosen = true
+    }
     var font by remember { mutableStateOf(Postcard.usable(ctx, store.font)) }
+    fun printNow() = PrintDoc.print(ctx, list, sender, ox, oy, "宛名_$title", font, zoom / 100f)
+    // プリンターを選ばないまま刷ろうとしたら、先に聞く（選んだらそのまま印刷の画面へ）
+    if (printerDialog) AlertDialog(
+        onDismissRequest = { printerDialog = false },
+        title = { Text("どのプリンターで刷りますか？") },
+        text = {
+            Column {
+                Text("プリンターによって縮んで刷られるので、それに合わせて直します。次からは聞きません")
+                PrinterPreset.ALL.forEach { pr -> TextButton(onClick = { printerDialog = false; choose(pr); printNow() }, modifier = Modifier.fillMaxWidth()) { Text(pr.name) } }
+            }
+        },
+        confirmButton = {},
+        dismissButton = { TextButton(onClick = { printerDialog = false }) { Text("やめる") } },
+    )
     var fonts by remember { mutableStateOf(Postcard.fonts(ctx)) }
     var grid by rememberSaveable { mutableStateOf(false) }
     // フォントを足す（本人が持っている .ttf / .otf / .ttc。アプリの中に写す）
@@ -1272,38 +1294,38 @@ private fun PreviewPane(list: List<Atena>, store: PrintStore, sender: Sender, ti
         }
         Text(if (onEdit != null) "名前・敬称・連名・住所を直すときは、見本を押すか「この宛名を直す」。赤い枠は見本だけで印刷されません"
              else "赤い枠は見本だけで、印刷されません", Modifier.padding(horizontal = 16.dp, vertical = 4.dp), color = c.sub, fontSize = 12.sp)
-        // プリンターを選ぶと、大きさとずれの直しがまとめて入る（下で細かく動かすと選択は外れる。値は覚えておく）
-        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("プリンター", color = c.label, fontSize = 15.sp)
-            Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                PrinterPreset.ALL.forEach { pr ->
-                    FilterChip(pr.matches(zoom, ox, oy), onClick = {
-                        zoom = pr.zoomPercent; ox = pr.offsetX; oy = pr.offsetY
-                        store.zoomPercent = zoom; store.offsetX = ox; store.offsetY = oy
-                    }, label = { Text(pr.name, maxLines = 1) })
-                }
-            }
+        // プリンターを選ぶと、大きさとずれの直しがまとめて入る（値は覚えておく）
+        Text("プリンター", Modifier.padding(start = 16.dp, top = 4.dp), color = c.sub, fontSize = 13.sp)
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            PrinterPreset.ALL.forEach { pr -> FilterChip(!askPrinter && pr.matches(zoom, ox, oy), onClick = { choose(pr) }, label = { Text(pr.name, maxLines = 1) }) }
         }
-        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("ずれの直し", color = c.label, fontSize = 15.sp, modifier = Modifier.weight(1f))
-            Nudge("←", c) { ox -= 0.5f; store.offsetX = ox }
-            Nudge("→", c) { ox += 0.5f; store.offsetX = ox }
-            Nudge("↑", c) { oy -= 0.5f; store.offsetY = oy }
-            Nudge("↓", c) { oy += 0.5f; store.offsetY = oy }
-            Text("%+.1f, %+.1f mm".format(ox, oy), color = c.sub, fontSize = 12.sp, modifier = Modifier.padding(start = 6.dp))
+        Row(Modifier.fillMaxWidth().clickable { fine = !fine }.padding(horizontal = 16.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(when {
+                askPrinter -> "⚠ プリンターを選んでください"
+                PrinterPreset.ALL.any { it.matches(zoom, ox, oy) } -> "このプリンターに合わせて刷ります"
+                else -> "細かく直した値で刷ります（$zoom%%・%+.1f, %+.1f mm）".format(ox, oy)
+            }, Modifier.weight(1f), color = if (askPrinter) Color(0xFFFF9500) else c.sub, fontSize = 12.sp)
+            Text(if (fine) "細かく直す ▲" else "細かく直す ▼", color = c.blue, fontSize = 13.sp)
         }
-        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text("大きさの直し", color = c.label, fontSize = 15.sp)
-                Text("縮んで刷られるときに大きくします（見本は変わりません）", color = c.sub, fontSize = 12.sp)
+        if (fine) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("位置", color = c.label, fontSize = 15.sp, modifier = Modifier.weight(1f))
+                Nudge("←", c) { ox -= 0.5f; store.offsetX = ox }
+                Nudge("→", c) { ox += 0.5f; store.offsetX = ox }
+                Nudge("↑", c) { oy -= 0.5f; store.offsetY = oy }
+                Nudge("↓", c) { oy += 0.5f; store.offsetY = oy }
+                Text("%+.1f, %+.1f mm".format(ox, oy), color = c.sub, fontSize = 12.sp, modifier = Modifier.padding(start = 6.dp))
             }
-            Nudge("−", c) { zoom = (zoom - 1).coerceAtLeast(90); store.zoomPercent = zoom }
-            Nudge("＋", c) { zoom = (zoom + 1).coerceAtMost(120); store.zoomPercent = zoom }
-            Text("$zoom%", color = c.sub, fontSize = 12.sp, modifier = Modifier.padding(start = 6.dp))
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("大きさ（見本は変わりません）", color = c.label, fontSize = 15.sp, modifier = Modifier.weight(1f))
+                Nudge("−", c) { zoom = (zoom - 1).coerceAtLeast(90); store.zoomPercent = zoom }
+                Nudge("＋", c) { zoom = (zoom + 1).coerceAtMost(120); store.zoomPercent = zoom }
+                Text("$zoom%", color = c.sub, fontSize = 12.sp, modifier = Modifier.padding(start = 6.dp))
+            }
         }
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             OutlinedButton(onClick = { save.launch("宛名_$title.pdf") }, modifier = Modifier.weight(1f)) { Text("PDF で保存") }
-            Button(onClick = { PrintDoc.print(ctx, list, sender, ox, oy, "宛名_$title", font, zoom / 100f) }, modifier = Modifier.weight(1f)) { Text("印刷する") }
+            Button(onClick = { if (askPrinter) printerDialog = true else printNow() }, modifier = Modifier.weight(1f)) { Text("印刷する") }
         }
         // 刷り終わったら、この人たちに「送った」の記録を付ける
         var marked by remember { mutableStateOf(false) }

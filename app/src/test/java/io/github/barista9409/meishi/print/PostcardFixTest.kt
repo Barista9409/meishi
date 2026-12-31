@@ -30,4 +30,10 @@ class PostcardFixTest {
         for (v in listOf(7.8f, 32.6f, 47.15f, 89.05f)) assertEquals(v, x(v), 0.4f)
         for (v in listOf(16f, 126.45f)) assertEquals(v, y(v), 0.4f)
     }
+
+    @Test fun プリンターを選ぶまでは刷る前に聞く() {
+        assertEquals(true, PrinterPreset.shouldAsk(false, 100, 0f, 0f))
+        assertEquals(false, PrinterPreset.shouldAsk(true, 100, 0f, 0f))
+        assertEquals(false, PrinterPreset.shouldAsk(false, 112, 0f, -0.5f))   // 前の版で選んだ人には聞かない
+    }
 }

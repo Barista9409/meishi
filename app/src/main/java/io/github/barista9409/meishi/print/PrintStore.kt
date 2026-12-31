@@ -33,6 +33,8 @@ class PrintStore(context: Context) {
     /** 印刷のずれの直し（mm。右・下が +） */
     var offsetX: Float get() = p.getFloat("ox", 0f); set(v) { p.edit().putFloat("ox", v).apply() }
     var offsetY: Float get() = p.getFloat("oy", 0f); set(v) { p.edit().putFloat("oy", v).apply() }
+    /** プリンターを選んだことがあるか（なければ刷る前に聞く） */
+    var printerChosen: Boolean get() = p.getBoolean("printer_chosen", false); set(v) { p.edit().putBoolean("printer_chosen", v).apply() }
     /** 印刷の大きさの直し（%）。プリンターが余白の分だけ縮めて刷るとき、その分大きく送る */
     var zoomPercent: Int get() = p.getInt("zoom", 100); set(v) { p.edit().putInt("zoom", v).apply() }
 
